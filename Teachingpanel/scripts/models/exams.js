@@ -35,6 +35,7 @@
                 createdAt: Date.now(),
                 scores: {}
             };
+            if (Number(data.gradeTotal) > 0) exam.gradeTotal = Math.round(Number(data.gradeTotal));   // 年级参考总人数（可选，1.57.0）
             s.exams.push(exam);
             return exam;
         });

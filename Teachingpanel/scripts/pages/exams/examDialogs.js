@@ -18,6 +18,8 @@
                     <input type="date" name="date" value="${esc(isEdit ? exam.date : Utils.today())}">
                     <label>满分</label>
                     <input type="number" name="fullScore" value="${isEdit ? exam.fullScore : 100}" min="1" step="any">
+                    <label>年级参考人数</label>
+                    <input type="number" name="gradeTotal" value="${isEdit && exam.gradeTotal ? exam.gradeTotal : ''}" min="1" step="1" placeholder="选填：这次全年级参加考试的总人数，「📊 分析」按它换算名次">
                     <div class="modal-actions">
                         <button type="button" class="btn-secondary" data-dialog-close>取消</button>
                         <button type="submit" class="btn-primary">${isEdit ? '保存' : '创建'}</button>
@@ -32,7 +34,8 @@
                     const data = {
                         name: f.examName.value.trim() || '考试',
                         date: f.date.value || Utils.today(),
-                        fullScore: Number(f.fullScore.value) || 100
+                        fullScore: Number(f.fullScore.value) || 100,
+                        gradeTotal: Number(f.gradeTotal.value) > 0 ? Math.round(Number(f.gradeTotal.value)) : undefined   // 年级参考人数（选填，1.57.0）
                     };
                     close();
                     if (isEdit) await ExamModel.update(exam.id, data);

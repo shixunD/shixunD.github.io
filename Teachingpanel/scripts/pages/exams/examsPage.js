@@ -1,5 +1,5 @@
 // examsPage.js —— 考试页外壳（二级标签）+「考试」视图（列表 + 单场详情/统计/导入导出）
-// 「📊 成绩分析」子标签（1.56.0）在 examAnalysisPage.js
+// 「📊 分析」子标签（1.56.0 起，1.57.0 改名重做）在 examAnalysisPage.js
 // 全局命名空间：window.ExamsPage
 // 学生趋势在导航页「📈 学生趋势」，考试那一块在 examStudent.js
 
@@ -9,8 +9,8 @@
     const esc = (s) => Utils.escapeHtml(s);
     const LS_TAB = 'teachingPanel.ui.examTab';
     const TABS = [
-        { key: 'exams', label: '📋 考试' },
-        { key: 'analysis', label: '📊 成绩分析' }
+        { key: 'exams', label: '📋 成绩' },
+        { key: 'analysis', label: '📊 分析' }
     ];
     const ui = { tab: Utils.lsGet(LS_TAB, 'exams'), selectedId: null };
 
@@ -80,7 +80,7 @@
                             return `<button type="button" class="side-item ${e.id === ui.selectedId ? 'active' : ''}" data-select="${e.id}">
                                 <div class="side-item-top"><span class="side-item-date">${Utils.formatDate(e.date)}</span></div>
                                 <div class="side-item-title">${esc(e.name)}</div>
-                                <div class="side-item-sub">${st.count ? `${st.count} 人 · 均分 ${Utils.formatNumber(st.avg, 1)}` : '未录入成绩'}</div>
+                                <div class="side-item-sub">${st.count ? `${st.count} 人 · 均分 ${Utils.formatNumber(st.avg, 1)}/${e.fullScore}` : '未录入成绩'}</div>
                             </button>`;
                         }).join('') : '<div class="empty-message">还没有考试，点击「新建考试」</div>'}
                     </div>

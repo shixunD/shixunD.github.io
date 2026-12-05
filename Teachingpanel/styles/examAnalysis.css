@@ -1,56 +1,134 @@
-/* examAnalysis.css —— 考试页「📊 成绩分析」（1.56.0），类名前缀 ea- */
+/* examAnalysis.css —— 成绩页「📊 分析」（1.56.0 起，1.57.0 重做），类名前缀 ea- */
 .ea-card { margin-bottom: 0.8rem; }
-.ea-controls { display: flex; flex-direction: column; gap: 0.5rem; }
-.ea-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; font-size: 0.88rem; }
-.ea-label { color: var(--text-secondary); font-weight: 600; font-size: 0.84rem; }
+.ea-controls { display: flex; flex-direction: column; gap: 0.55rem; }
+.ea-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.9rem; font-size: 0.88rem; }
+.ea-label { color: var(--text-secondary); font-weight: 600; font-size: 0.84rem; white-space: nowrap; }
 .ea-toggle { display: inline-flex; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; }
 .ea-toggle button { border: none; background: #fff; padding: 0.3rem 0.8rem; cursor: pointer; font-size: 0.85rem; color: var(--text-primary); }
 .ea-toggle button + button { border-left: 1px solid var(--border-color); }
 .ea-toggle button.active { background: var(--primary-color); color: #fff; font-weight: 600; }
 .ea-toggle button:disabled { color: #bbb; cursor: not-allowed; }
-.ea-num { width: 5.5rem; padding: 0.2rem 0.35rem; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; }
+.ea-recent select { padding: 0.15rem 0.3rem; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; }
+.ea-num { width: 4.6rem; padding: 0.22rem 0.35rem; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.86rem; font-variant-numeric: tabular-nums; text-align: right; }
+.ea-inline-hint { margin: 0; }
+.ea-inline-hint .ea-num { width: 4.4rem; margin: 0 0.15rem; }
+
+/* 考试名：紫色、可换行、完整显示；日期灰色小字；数字深色等宽 —— 三者一眼分开（Auson 要求，1.57.0） */
+.ea-exam { color: #6d28d9; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.ea-date { color: var(--text-secondary); font-size: 0.78em; margin-right: 0.3em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ea-n { font-variant-numeric: tabular-nums; font-weight: 700; color: #2b2420; }
+.ea-arrow { color: var(--text-secondary); margin: 0 0.3em; }
+.ea-exam-cell { min-width: 8.5rem; max-width: 14rem; white-space: normal !important; line-height: 1.35; }
+.ea-nowrap { white-space: nowrap; }
+
 .ea-exams { gap: 0.35rem; }
-.ea-chip { border: 1px dashed var(--border-color); background: #fff; color: var(--text-secondary); border-radius: 999px; padding: 0.15rem 0.6rem; font-size: 0.8rem; cursor: pointer; }
-.ea-chip.on { border-style: solid; border-color: var(--primary-color); color: var(--text-primary); background: #fff4ec; }
+.ea-chip { border: 1px dashed var(--border-color); background: #fff; color: var(--text-secondary); border-radius: 12px; padding: 0.2rem 0.6rem; font-size: 0.8rem; cursor: pointer; text-align: left; max-width: 100%; }
+.ea-chip.on { border-style: solid; border-color: #c4b5fd; background: #f5f3ff; }
+.ea-chip:not(.on) .ea-exam { color: var(--text-secondary); font-weight: normal; }
 .ea-chip.skip { opacity: 0.6; }
 .ea-chip small { margin-left: 0.2rem; }
+
+/* 分层线：五个色块排一行，窄屏自动换行 */
+.ea-cuts-row { align-items: flex-start; }
+.ea-cuts { display: flex; flex-wrap: wrap; gap: 0.4rem; flex: 1 1 auto; }
+.ea-cut { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.2rem 0.45rem; border-radius: 8px; border: 1px solid var(--border-color); border-left: 4px solid var(--c); background: #fff; font-size: 0.82rem; white-space: nowrap; }
+.ea-cut > span:first-child { font-weight: 600; color: var(--c); }
+.ea-cut-range { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.ea-cut .ea-num { width: 3.9rem; padding: 0.12rem 0.3rem; }
+.ea-cut-last { padding-right: 0.6rem; }
+
 .ea-guide { margin-top: 0.7rem; font-size: 0.85rem; }
 .ea-guide summary { cursor: pointer; color: var(--primary-dark, var(--primary-color)); font-weight: 600; }
-.ea-guide ol { margin: 0.5rem 0 0; padding-left: 1.3rem; line-height: 1.6; }
-.ea-guide li { margin-bottom: 0.3rem; }
+.ea-guide ol { margin: 0.5rem 0 0; padding-left: 1.3rem; line-height: 1.65; }
+.ea-guide li { margin-bottom: 0.35rem; }
 .ea-note { background: #fffaf3; border-left: 3px solid var(--primary-color); font-size: 0.86rem; margin-bottom: 0.8rem; }
 .ea-first { margin-top: 0; }
-.ea-summary { margin: 0; padding-left: 1.2rem; line-height: 1.7; font-size: 0.9rem; }
-.ea-scroll { overflow-x: auto; }
-.ea-table th, .ea-table td { white-space: nowrap; }
+.ea-summary { margin: 0; padding-left: 1.2rem; line-height: 1.75; font-size: 0.9rem; }
+
+/* 图表：多张卡片网格 */
+.ea-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 1rem 1.2rem; }
+.ea-chart { min-width: 0; }
+.ea-chart-title { font-weight: 700; font-size: 0.9rem; }
+.ea-chart .hint { margin: 0.15rem 0 0.2rem; font-size: 0.78rem; }
+.ea-chart .chart-wrap { margin: 0.2rem 0 0; }
+.ea-chart .chart-legend { flex-wrap: wrap; gap: 0.3rem 0.8rem; }
+
+/* 表格：横向滚动，第一列固定 */
+.ea-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ea-table th, .ea-table td { white-space: nowrap; vertical-align: top; }
+.ea-table th { font-size: 0.8rem; line-height: 1.25; }
 .ea-table td small { color: var(--text-secondary); }
+.ea-sticky { position: sticky; left: 0; background: #fff; z-index: 1; box-shadow: 1px 0 0 var(--border-color); }
+thead .ea-sticky { z-index: 2; }
 .ea-na { color: #bbb; }
-.ea-seg0 { color: #1e8e3e; font-weight: 600; }
-.ea-seg2 { color: #d93025; }
 .ea-up { color: #1e8e3e; font-weight: 600; }
 .ea-up-s { color: #5cae72; }
 .ea-down { color: #d93025; font-weight: 600; }
 .ea-down-s { color: #e0766d; }
-.ea-matrices { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
-.ea-matrix-title { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.35rem; }
-.ea-matrix { table-layout: fixed; }
-.ea-matrix th:first-child { width: 6.5rem; }
-.ea-matrix td { vertical-align: top; }
-.ea-matrix td.ea-stay { background: #f6f3f0; color: var(--text-secondary); }
-.ea-matrix td.ea-cell-up { background: #eef8f1; }
-.ea-matrix td.ea-cell-down { background: #fdf0ef; }
-.ea-names { margin-top: 0.25rem; font-size: 0.8rem; line-height: 1.6; }
-.ea-names small { color: var(--text-secondary); margin: 0 0.35rem 0 0.15rem; }
+.ea-total { width: 4.8rem; }
+.ea-total.ea-est { border-style: dashed; border-color: #f29a4a; background: #fffaf3; }
+.ea-warn { color: #c2410c; margin-left: 0.2rem; font-weight: 600; }
+
+/* 分层流动：5×5 只放人数（热力色），名单放下面两栏 */
+.ea-matrices { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.2rem; }
+.ea-matrix-wrap { min-width: 0; }
+.ea-matrix-title { font-size: 0.86rem; margin-bottom: 0.4rem; line-height: 1.4; }
+.ea-matrix { width: 100%; table-layout: fixed; }
+.ea-matrix th, .ea-matrix td { text-align: center; padding: 0.35rem 0.2rem; white-space: nowrap; font-size: 0.82rem; }
+.ea-matrix .ea-corner { width: 5.2rem; font-size: 0.72rem; color: var(--text-secondary); font-weight: normal; }
+.ea-matrix tbody th { text-align: left; padding-left: 0.4rem; }
+.ea-matrix td.ea-m-stay { background: rgba(156, 163, 175, var(--a)); }
+.ea-matrix td.ea-m-up { background: rgba(30, 142, 62, var(--a)); }
+.ea-matrix td.ea-m-down { background: rgba(217, 48, 37, var(--a)); }
+.ea-moves { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.5rem; font-size: 0.82rem; }
+.ea-moves ul { margin: 0.25rem 0 0; padding-left: 1rem; line-height: 1.7; }
+.ea-moves small { color: var(--text-secondary); }
+
+/* 学生类型 */
+.ea-typebars { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.25rem 1.2rem; margin: 0.3rem 0 0.9rem; }
+.ea-typebar { display: grid; grid-template-columns: 6.8rem 1fr 2rem; align-items: center; gap: 0.4rem; font-size: 0.83rem; color: var(--text-primary); text-decoration: none; padding: 0.1rem 0; }
+.ea-typebar-bar { height: 10px; background: #f3ece6; border-radius: 5px; overflow: hidden; }
+.ea-typebar-bar i { display: block; height: 100%; background: var(--tc, #9ca3af); border-radius: 5px; }
+.ea-typebar .ea-n { text-align: right; }
+.ea-tone-good { --tc: #1e8e3e; }
+.ea-tone-bad { --tc: #d93025; }
+.ea-tone-warn { --tc: #e8891d; }
+.ea-tone-calm { --tc: #9ca3af; }
+b.ea-tone-good, .ea-type.ea-tone-good { color: #1e8e3e; }
+b.ea-tone-bad, .ea-type.ea-tone-bad { color: #d93025; }
+b.ea-tone-warn, .ea-type.ea-tone-warn { color: #b45309; }
+.ea-type { font-weight: 600; font-size: 0.84rem; white-space: nowrap; }
+.ea-type-cell { min-width: 7rem; white-space: normal !important; }
+
 .ea-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0.8rem; }
-.ea-block { border: 1px solid var(--border-color); border-radius: 10px; padding: 0.6rem 0.75rem; }
+.ea-block { border: 1px solid var(--border-color); border-left: 3px solid var(--tc, var(--border-color)); border-radius: 10px; padding: 0.6rem 0.75rem; min-width: 0; scroll-margin-top: 4rem; }
 .ea-block.ea-wide { grid-column: 1 / -1; }
-.ea-block.ea-good { border-left: 3px solid #1e8e3e; }
-.ea-block.ea-bad { border-left: 3px solid #d93025; }
-.ea-block-title { font-weight: 700; font-size: 0.92rem; display: flex; justify-content: space-between; gap: 0.5rem; }
+.ea-block-title { font-weight: 700; font-size: 0.92rem; display: flex; justify-content: space-between; gap: 0.5rem; color: var(--tc, inherit); }
 .ea-count { color: var(--text-secondary); font-weight: normal; font-size: 0.8rem; }
-.ea-list { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; line-height: 1.7; }
-.ea-path { color: var(--text-secondary); font-size: 0.8rem; }
+.ea-list { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; line-height: 1.75; }
+.ea-cols { columns: 2 260px; column-gap: 1.5rem; }
+.ea-cols li { break-inside: avoid; }
+.ea-ev-title { font-size: 0.84rem; margin-top: 0.45rem; }
+.ea-older { margin-top: 0.5rem; font-size: 0.84rem; }
+.ea-older summary { cursor: pointer; color: var(--primary-dark, var(--primary-color)); }
+.ea-path { color: var(--text-secondary); font-size: 0.82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ea-spark { vertical-align: middle; }
 .ea-extra { font-size: 0.82rem; }
 .ea-none { color: #bbb; font-size: 0.82rem; margin-top: 0.3rem; }
-.ea-tag { display: inline-block; font-size: 0.74rem; padding: 0 0.4rem; margin: 0 0.2rem 0.1rem 0; border-radius: 999px; background: #f3ece6; color: var(--text-primary); white-space: nowrap; }
+.ea-tag { display: inline-block; font-size: 0.74rem; padding: 0 0.4rem; margin: 0.1rem 0.2rem 0.1rem 0; border-radius: 999px; background: #f3ece6; color: var(--text-primary); white-space: nowrap; }
 .ea-tag-hot { background: #fde3e0; color: #b3261e; font-weight: 600; }
+
+/* 全体学生一览 + 个人小卡片 */
+.ea-open { border: none; background: none; cursor: pointer; color: var(--primary-color); font-size: 0.85rem; padding: 0 0.3rem 0 0; }
+.ea-open-row td { background: #fffaf3; }
+.ea-detail-row td { white-space: normal !important; background: #fffaf3; }
+.ea-detail { display: grid; grid-template-columns: minmax(280px, 1.2fr) minmax(240px, 1fr); gap: 0.8rem; }
+.ea-detail-chart .chart-wrap { margin: 0; }
+.ea-detail-facts { margin: 0; padding-left: 1.1rem; font-size: 0.84rem; line-height: 1.7; }
+@media (max-width: 700px) {
+    .ea-detail { grid-template-columns: 1fr; }
+    .ea-detail-row td { position: sticky; left: 0; }
+    .ea-charts { grid-template-columns: 1fr; }
+    .ea-moves { grid-template-columns: 1fr; }
+    .ea-typebar { grid-template-columns: 6.2rem 1fr 1.8rem; }
+}

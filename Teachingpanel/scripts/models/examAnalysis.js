@@ -1,186 +1,359 @@
-// models/examAnalysis.js —— 成绩分析（1.56.0）：多次考试的排名变化分析，只读，不改数据
+// models/examAnalysis.js —— 成绩分析（1.56.0 起，1.57.0 重写）：多次考试的排名变化分析，只读，不改数据
 // 全局命名空间：window.ExamAnalysis
-// 页面在 scripts/pages/exams/examAnalysisPage.js；框架说明见 docs/exam-analysis.md。
+// 页面在 scripts/pages/exams/examAnalysisPage.js；框架和阈值说明见 docs/exam-analysis.md（改阈值要同步它、面板说明、Handbook）。
 //
-// 核心思路（老师能直接读懂的版本）：
-//   - 名次变化按「比例」看，不按「名数」看：第 10 名进到第 5 名，和第 300 名进到第 150 名分量差不多。
-//     内部用 r = ln(旧名次 / 新名次)，r > 0 = 前进，r < 0 = 后退；界面显示名次和「前进 / 后退 N 名」。
-//   - 一步（相邻两次考试）分五档：大幅进步 / 小幅进步 / 基本不变 / 小幅退步 / 大幅退步。
-//   - 三次及以上才谈「趋势」：方向一致、累计够大 = 持续进步 / 退步；其中每一步都不大的 = 小步累积（温水型），
-//     这正是「单次看不出来、连起来很明显」的那类学生。
-//   - 另外抓：大起大落、偶发失常 / 超常、头中尾分界线附近的临界生、缺考 / 缺排名。
+// 核心思路：
+//   - 名次先换算成「位置」p = 名次 ÷ 参考人数（年级口径用该次的年级参考总人数 exam.gradeTotal，班级口径用该次有名次的人数），
+//     参考人数不同的考试才能比。名次变化按比例看：r = ln(旧 p / 新 p)，r > 0 = 前进。
+//   - 一步（相邻两次）分五档：大幅进步 / 小幅进步 / 基本不变 / 小幅退步 / 大幅退步。
+//   - 每个学生都归到一个「类型」（全覆盖）：持续进步 / 退步（含小步累积）、台阶式上升 / 下滑、偶发失常 / 超常、
+//     最近突变、大起大落、稳定、小幅起伏；只有两次时按那一步的档位；少于两次 = 数据不足。
+//   - 趋势用 Theil–Sen 斜率（所有两两斜率的中位数，抗个别异常）+ Kendall τ（方向一致程度），5 次、10 次、20 次都适用。
+//   - 分层：默认按参考人数每 20% 一层，共五层；年级口径的分界取整十（如 100、190、290、390）。
 
 (function () {
     'use strict';
 
-    // 阈值（改了要同步 docs/exam-analysis.md 和面板上的说明文字）
-    const T = {
-        bigRatio: 1.3,        // 名次变成原来的 1.3 倍以上 / 1/1.3 以内（约 ±25%～30%）= 大幅
-        flatRatio: 1.05,      // 5% 以内 = 基本不变
-        trendRatio: 1.2,      // 累计变化 20% 以上才算趋势
-        volatileRatio: 1.25,  // 平均每步变化 25% 以上（又不成趋势）= 大起大落
-        spikeRatio: 1.4,      // 某次比其他几次的中间水平偏 40% 以上 = 偶发失常 / 超常
-        spikeCalm: 1.2,       // ……且其他几次彼此都在 20% 以内（平时很稳）
-        minAbs: { grade: 5, class: 2 },    // 「大幅」「趋势」至少要动这么多名
-        minFlat: { grade: 3, class: 1 },   // 少于这么多名一律算基本不变
-        outlierK: 3           // 超出本次全班波动（中位数 ± 3 倍 MAD）= 「远超一般波动」
-    };
     const ln = Math.log;
+    const T = {
+        bigRatio: 1.3,        // 位置变成原来的 1.3 倍以上 / 1/1.3 以内 = 大幅
+        flatRatio: 1.05,      // 5% 以内 = 基本不变
+        trendRatio: 1.2,      // 趋势线首尾累计 20% 以上才算趋势
+        trendTau: 0.5,        // 4 次及以上：Kendall τ 绝对值 ≥ 0.5（方向基本一致）；3 次要求两步同向
+        shiftRatio: 1.3,      // 台阶：前后两段的中间水平差 30% 以上
+        shiftCalm: 1.3,       // ……每段内部的起伏在 30% 以内
+        shiftClear: 3,        // ……而且台阶高度至少是段内起伏的 3 倍
+        spikeRatio: 1.4,      // 某次和前后两边的水平都差 40% 以上
+        spikeCalm: 1.3,       // ……而前后各 2 次（共最多 4 次）彼此相差都在 30% 以内
+        recentRatio: 1.3,     // 最近一次比之前的中间水平偏 30% 以上 = 最近突变
+        volatileRatio: 1.25,  // 平均每步 25% 以上、有大幅升也有大幅降 = 大起大落
+        stableSd: 1.06,       // 稳定：位置的标准差在 6% 左右以内……
+        stableStep: 1.2,      // ……而且没有一步超过 20%
+        chaosMedian: 1.2,     // 5 次及以上：每步变化的中位数 ≥ 20% 且大幅升降都有 = 整体乱跳，直接算大起大落
+        minAbs: { grade: 5, class: 2 },     // 「大幅」「趋势」至少相当于动了这么多名
+        minFlat: { grade: 3, class: 1 },    // 少于这么多名一律算基本不变
+        outlierK: 3,          // 超出该步全班中位数 ± 3 倍稳健标准差 = 远超一般波动
+        layerFracs: [0.2, 0.4, 0.6, 0.8],
+        bandFrac: { grade: 0.03, class: 0.04 }   // 临界：离分层线不超过参考人数的 3%（班级 4%）
+    };
 
-    const SEG_LABELS = ['头部', '中部', '尾部'];
     const KIND_LABELS = { bigUp: '大幅进步', smallUp: '小幅进步', flat: '基本不变', smallDown: '小幅退步', bigDown: '大幅退步' };
+    const LAYER_NAMES = ['第1层', '第2层', '第3层', '第4层', '第5层'];
+    // 学生类型（顺序 = 页面上的顺序）。tone：good / bad / warn / calm
+    const TYPES = [
+        { key: 'creepUp', label: '小步累积进步', tone: 'good', desc: '主要靠一次次小进步累积起来，单看哪一次都不大，连起来很明显。单看一次考试最容易漏掉。' },
+        { key: 'trendUp', label: '持续进步', tone: 'good', desc: '方向基本一致、累计变化大，其中有一两次大幅前进起了主要作用。' },
+        { key: 'shiftUp', label: '台阶式上升', tone: 'good', desc: '某一次一下子上去了，之后稳在新的位置。' },
+        { key: 'creepDown', label: '小步累积退步', tone: 'bad', desc: '主要靠一次次小退步累积起来，单次看只是「小幅退步」，连起来是明显下滑，越早发现越好。' },
+        { key: 'trendDown', label: '持续退步', tone: 'bad', desc: '方向基本一致、累计变化大，其中有一两次大幅后退起了主要作用。' },
+        { key: 'shiftDown', label: '台阶式下滑', tone: 'bad', desc: '某一次一下子掉下去，之后一直没回来。比偶发失常更值得找原因。' },
+        { key: 'spikeLow', label: '偶发失常', tone: 'warn', desc: '某一次明显比平时差，前后都正常。多半是那次的偶然情况。' },
+        { key: 'spikeHigh', label: '偶发超常', tone: 'warn', desc: '某一次明显比平时好，前后都在平时水平。' },
+        { key: 'recentUp', label: '最近突然上升', tone: 'warn', desc: '最近一次明显好于之前的水平。是偶然还是变化的开始，要看下一次。' },
+        { key: 'recentDown', label: '最近突然下滑', tone: 'bad', desc: '最近一次明显差于之前的水平。是偶然还是变化的开始，要看下一次，建议先了解情况。' },
+        { key: 'swingUp', label: '波动中上升', tone: 'good', desc: '大幅上升和大幅下降都出现过，但首尾相比明显前进了。比如一次大进步后回落了一部分。' },
+        { key: 'swingDown', label: '波动中下滑', tone: 'bad', desc: '大幅上升和大幅下降都出现过，但首尾相比明显后退了。' },
+        { key: 'volatile', label: '大起大落', tone: 'warn', desc: '大幅上升和大幅下降都出现过，首尾相比差不多，状态不稳。' },
+        { key: 'drift', label: '小幅起伏', tone: 'calm', desc: '有上有下、幅度不大，没有明显方向。括号里是整体略偏哪边。' },
+        { key: 'stable', label: '稳定', tone: 'calm', desc: '位置很稳：整体起伏约 6% 以内，没有一次变化超过 20%。' },
+        { key: 'bigUp', label: '大幅进步', tone: 'good', desc: '只有两次考试：这一步大幅前进。' },
+        { key: 'smallUp', label: '小幅进步', tone: 'good', desc: '只有两次考试：这一步小幅前进。' },
+        { key: 'flat', label: '基本不变', tone: 'calm', desc: '只有两次考试：位置基本没变。' },
+        { key: 'smallDown', label: '小幅退步', tone: 'bad', desc: '只有两次考试：这一步小幅后退。' },
+        { key: 'bigDown', label: '大幅退步', tone: 'bad', desc: '只有两次考试：这一步大幅后退。' },
+        { key: 'none', label: '数据不足', tone: 'calm', desc: '有名次的考试少于两次。' }
+    ];
+    const TYPE_MAP = {};
+    TYPES.forEach((t) => { TYPE_MAP[t.key] = t; });
 
+    // ---------- 统计小工具 ----------
     function median(arr) {
         if (!arr.length) return null;
         const a = arr.slice().sort((x, y) => x - y);
         const m = Math.floor(a.length / 2);
         return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
     }
+    function quantile(arr, q) {
+        if (!arr.length) return null;
+        const a = arr.slice().sort((x, y) => x - y);
+        const pos = (a.length - 1) * q;
+        const lo = Math.floor(pos);
+        const hi = Math.ceil(pos);
+        return a[lo] + (a[hi] - a[lo]) * (pos - lo);
+    }
+    function mean(arr) { return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null; }
+    function variance(arr) {
+        if (arr.length < 2) return null;
+        const m = mean(arr);
+        return arr.reduce((a, v) => a + (v - m) * (v - m), 0) / arr.length;   // 总体方差（全班就是总体）
+    }
+    function sd(arr) { const v = variance(arr); return v == null ? null : Math.sqrt(v); }
+    function skewness(arr) {
+        if (arr.length < 3) return null;
+        const m = mean(arr);
+        const s = sd(arr);
+        if (!s) return 0;
+        return arr.reduce((a, v) => a + Math.pow((v - m) / s, 3), 0) / arr.length;
+    }
+    function mad(arr) {
+        if (!arr.length) return 0;
+        const m = median(arr);
+        return median(arr.map((v) => Math.abs(v - m)));
+    }
+    // Spearman 等级相关（并列取平均名次）
+    function spearman(xs, ys) {
+        const n = xs.length;
+        if (n < 3) return null;
+        const rankify = (v) => {
+            const idx = v.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]);
+            const r = new Array(n);
+            for (let i = 0; i < n;) {
+                let j = i;
+                while (j + 1 < n && idx[j + 1][0] === idx[i][0]) j++;
+                for (let k = i; k <= j; k++) r[idx[k][1]] = (i + j) / 2 + 1;
+                i = j + 1;
+            }
+            return r;
+        };
+        const a = rankify(xs);
+        const b = rankify(ys);
+        const ma = mean(a);
+        const mb = mean(b);
+        let num = 0; let da = 0; let db = 0;
+        for (let i = 0; i < n; i++) { num += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; }
+        return da && db ? num / Math.sqrt(da * db) : null;
+    }
+    // Theil–Sen 斜率 + Kendall τ。pts: [{x, y}]
+    function theilSen(pts) {
+        const slopes = [];
+        let conc = 0;
+        let pairs = 0;
+        for (let i = 0; i < pts.length; i++) {
+            for (let j = i + 1; j < pts.length; j++) {
+                const dx = pts[j].x - pts[i].x;
+                if (!dx) continue;
+                const dy = pts[j].y - pts[i].y;
+                slopes.push(dy / dx);
+                pairs++;
+                conc += Math.sign(dy) * Math.sign(dx);
+            }
+        }
+        const slope = slopes.length ? median(slopes) : 0;
+        const ys = pts.map((p) => p.y - slope * p.x);
+        return { slope, intercept: median(ys), tau: pairs ? conc / pairs : 0 };
+    }
 
-    // 一步的分类：oldRank -> newRank（名次，越小越好）
-    function classifyStep(oldRank, newRank, basis) {
-        const d = oldRank - newRank;                // 正 = 前进了几名
-        const r = ln(oldRank / newRank);
-        const abs = Math.abs(d);
+    // 分界线取整：年级口径 ≥ 100 人时取整十，否则取整数
+    function roundCut(x, total, basis) {
+        if (basis === 'grade' && total >= 100) return Math.max(10, Math.round(x / 10) * 10);
+        return Math.max(1, Math.round(x));
+    }
+    function defaultCuts(total, basis) {
+        const cuts = T.layerFracs.map((f) => roundCut(f * total, total, basis));
+        for (let i = 1; i < cuts.length; i++) if (cuts[i] <= cuts[i - 1]) cuts[i] = cuts[i - 1] + 1;
+        return cuts;
+    }
+    function layerOf(rank, cuts) {
+        if (rank == null) return null;
+        for (let i = 0; i < cuts.length; i++) if (rank <= cuts[i]) return i;
+        return cuts.length;
+    }
+    function layerRange(i, cuts, total) {
+        const lo = i === 0 ? 1 : cuts[i - 1] + 1;
+        const hi = i < cuts.length ? cuts[i] : total;
+        return `${lo}–${hi} 名`;
+    }
+
+    // 一步的分类：旧位置 -> 新位置（p 越小越好）；ref = 换算成名次时用的参考人数（新那次）
+    function classifyStep(pOld, pNew, basis, ref) {
+        const r = ln(pOld / pNew);
+        const eq = Math.round((pOld - pNew) * (ref || 1));   // 不给 ref 时直接传名次也行   // 相当于前进了几名（按新那次的参考人数）
+        const abs = Math.abs(eq);
         let kind;
         if (abs < T.minFlat[basis] || Math.abs(r) < ln(T.flatRatio)) kind = 'flat';
-        else if (Math.abs(r) >= ln(T.bigRatio) && abs >= T.minAbs[basis]) kind = d > 0 ? 'bigUp' : 'bigDown';
-        else kind = d > 0 ? 'smallUp' : 'smallDown';
-        return { d, r, kind };
+        else if (Math.abs(r) >= ln(T.bigRatio) && abs >= T.minAbs[basis]) kind = r > 0 ? 'bigUp' : 'bigDown';
+        else kind = r > 0 ? 'smallUp' : 'smallDown';
+        return { r, eq, kind };
     }
 
-    // 名次 -> 头 / 中 / 尾（0 / 1 / 2）。grade：按分界线；class：按该次参考人数三等分
-    function segmentOf(rank, cuts) {
-        if (rank == null) return null;
-        if (rank <= cuts.head) return 0;
-        if (rank > cuts.tail) return 2;
-        return 1;
-    }
-    function classCuts(n) {
-        return { head: Math.round(n / 3), tail: Math.round((2 * n) / 3) };
-    }
-
-    // 有成绩的考试（时间正序）
     function examsWithScores() {
         return ExamModel.list().slice().reverse().filter((e) => Object.keys(e.scores || {}).length);
     }
 
     // 主入口
-    // cfg: { basis: 'grade'|'class'|'', off: [examId]（不参与分析的考试）, size, head, tail }（size/head/tail 只对年级排名有效，空 = 自动）
+    // cfg: { basis: 'grade'|'class', off: [examId], size: 没填年级参考人数的考试用的人数, cuts: [4 个分界名次]（按最近一次考试）, recent: 只看最近几次 }
     function analyze(cfg) {
         const c = cfg || {};
         const off = new Set(c.off || []);
         const all = examsWithScores().map((exam) => ({ exam, st: ExamModel.stats(exam) }));
-        const chosen = all.filter((x) => !off.has(x.exam.id));
+        let chosen = all.filter((x) => !off.has(x.exam.id));
+        if (Number(c.recent) > 0) chosen = chosen.slice(-Number(c.recent));
         const anyGrade = chosen.some((x) => Object.keys(x.st.gradeRanks).length);
-        const basis = c.basis === 'class' || !anyGrade ? 'class' : 'grade';   // 没有年级排名时只能按班级排名
+        const basis = c.basis === 'class' || !anyGrade ? 'class' : 'grade';
         const rankOf = (x, sid) => (basis === 'grade' ? x.st.gradeRanks[sid] : x.st.ranks[sid]) || null;
-        // 按所选口径没有任何排名的考试跳过（例如按年级排名分析时，没导入年级排名的考试）
         const skipped = chosen.filter((x) => !x.st.entries.some((e) => rankOf(x, e.student.id)));
-        const exams = chosen.filter((x) => skipped.indexOf(x) < 0);
+        const ex = chosen.filter((x) => skipped.indexOf(x) < 0);
         const students = AppState.getStudents({ cat: 'exam' });
-        const K = exams.length;
+        const K = ex.length;
 
-        // 年级口径的人数和分界线
-        let size = null;
-        let sizeEstimated = false;
-        let cutsGrade = null;
-        if (basis === 'grade') {
-            const maxSeen = Math.max(0, ...exams.map((x) => Math.max(0, ...Object.values(x.st.gradeRanks))));
-            size = Number(c.size) > 0 ? Math.round(Number(c.size)) : maxSeen;
-            sizeEstimated = !(Number(c.size) > 0);
-            const head = Number(c.head) > 0 ? Math.round(Number(c.head)) : Math.round(size / 3);
-            let tail = Number(c.tail) > 0 ? Math.round(Number(c.tail)) : Math.round((2 * size) / 3);
-            if (tail < head) tail = head;
-            cutsGrade = { head, tail, custom: Number(c.head) > 0 || Number(c.tail) > 0 };
+        // 参考人数
+        const totals = ex.map((x) => {
+            const ranks = x.st.entries.map((e) => rankOf(x, e.student.id)).filter(Boolean);
+            const maxSeen = ranks.length ? Math.max(...ranks) : 0;
+            if (basis === 'class') return { n: ranks.length, src: 'class', maxSeen };
+            const g = Number(x.exam.gradeTotal);
+            if (g > 0) return { n: Math.max(g, maxSeen), src: g >= maxSeen ? 'exam' : 'fixed', maxSeen };
+            if (Number(c.size) > 0) return { n: Math.max(Number(c.size), maxSeen), src: 'input', maxSeen };
+            return { n: maxSeen, src: 'estimate', maxSeen };
+        });
+
+        // 分层线：默认每次按自己的参考人数 20% 一层；自定义的 4 条线以最近一次为准，其他考试按参考人数等比例换算
+        let custom = null;
+        if (Array.isArray(c.cuts) && c.cuts.length === 4 && c.cuts.every((v) => Number(v) > 0)) {
+            custom = c.cuts.map((v) => Math.round(Number(v)));
+            for (let i = 1; i < 4; i++) if (custom[i] <= custom[i - 1]) custom[i] = custom[i - 1] + 1;
         }
-        const cutsFor = (x) => (basis === 'grade' ? cutsGrade : classCuts(x.st.entries.filter((e) => rankOf(x, e.student.id)).length));
+        const refTotal = K ? totals[K - 1].n : 0;
+        const cutsFor = (i) => {
+            const n = totals[i].n;
+            if (!custom) return defaultCuts(n, basis);
+            if (i === K - 1 || !refTotal) return custom.slice();
+            const out = custom.map((v) => Math.max(1, Math.round((v * n) / refTotal)));
+            for (let k = 1; k < 4; k++) if (out[k] <= out[k - 1]) out[k] = out[k - 1] + 1;
+            return out;
+        };
 
-        // 每次考试的概况
-        const perExam = exams.map((x) => {
-            const ranks = x.st.entries.map((e) => rankOf(x, e.student.id)).filter((v) => v != null);
-            const cuts = cutsFor(x);
-            const seg = [0, 0, 0];
-            ranks.forEach((rk) => { seg[segmentOf(rk, cuts)]++; });
-            const ratios = x.st.entries.map((e) => (x.exam.fullScore ? e.score / x.exam.fullScore : 0));
+        const perExam = ex.map((x, i) => {
+            const total = totals[i].n;
+            const cuts = cutsFor(i);
+            const rk = x.st.entries.map((e) => rankOf(x, e.student.id)).filter(Boolean);
+            const ps = rk.map((v) => v / total);
+            const layers = [0, 0, 0, 0, 0];
+            rk.forEach((v) => { layers[layerOf(v, cuts)]++; });
+            const sc = x.st.entries.map((e) => e.score);
             return {
                 exam: x.exam,
                 count: x.st.count,
-                ranked: ranks.length,
-                median: median(ranks),
-                best: ranks.length ? Math.min(...ranks) : null,
-                seg,
+                ranked: rk.length,
+                total,
+                totalSrc: totals[i].src,
+                maxSeen: totals[i].maxSeen,
                 cuts,
-                avgRatio: ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : null
+                layers,
+                rank: { mean: mean(rk), median: median(rk), sd: sd(rk), q1: quantile(rk, 0.25), q3: quantile(rk, 0.75), min: rk.length ? Math.min(...rk) : null, max: rk.length ? Math.max(...rk) : null },
+                pos: { mean: mean(ps), median: median(ps), q1: quantile(ps, 0.25), q3: quantile(ps, 0.75), min: ps.length ? Math.min(...ps) : null, max: ps.length ? Math.max(...ps) : null, sd: sd(ps) },
+                score: { mean: mean(sc), variance: variance(sc), sd: sd(sc), skew: skewness(sc), max: sc.length ? Math.max(...sc) : null, min: sc.length ? Math.min(...sc) : null, full: x.exam.fullScore, meanRatio: sc.length && x.exam.fullScore ? mean(sc) / x.exam.fullScore : null }
             };
         });
 
         // 每个学生
         const rows = students.map((stu) => {
-            const ranks = exams.map((x) => rankOf(x, stu.id));
-            const scores = exams.map((x) => (x.exam.scores[stu.id] != null ? x.exam.scores[stu.id] : null));
-            const segs = exams.map((x, i) => segmentOf(ranks[i], perExam[i].cuts));
-            // 相邻两次都有名次的一步
+            const ranks = ex.map((x) => rankOf(x, stu.id));
+            const pos = ranks.map((v, i) => (v == null ? null : v / totals[i].n));
+            const scores = ex.map((x) => (x.exam.scores[stu.id] != null ? x.exam.scores[stu.id] : null));
+            const layers = ranks.map((v, i) => layerOf(v, perExam[i].cuts));
             const steps = [];
             for (let i = 1; i < K; i++) {
-                if (ranks[i - 1] != null && ranks[i] != null) steps.push(Object.assign({ from: i - 1, to: i }, classifyStep(ranks[i - 1], ranks[i], basis)));
+                if (pos[i - 1] != null && pos[i] != null) steps.push(Object.assign({ from: i - 1, to: i }, classifyStep(pos[i - 1], pos[i], basis, totals[i].n)));
             }
-            const pts = ranks.map((rk, i) => ({ i, rk })).filter((p) => p.rk != null);
-            const row = { student: stu, ranks, scores, segs, steps, pts, tags: [] };
+            // 分数这一侧（和「学生趋势 → 考试趋势」同一口径）：得分率、比班级平均高几个百分点、班级百分位
+            const rates = scores.map((v, i) => (v == null ? null : v / ex[i].exam.fullScore));
+            const rel = rates.map((v, i) => (v == null || perExam[i].score.meanRatio == null ? null : v - perExam[i].score.meanRatio));
+            const classPct = ex.map((x) => (x.st.percentiles[stu.id] != null ? x.st.percentiles[stu.id] : null));
+            const pts = pos.map((p, i) => ({ i, p, rank: ranks[i] })).filter((q) => q.p != null);
+            const rkList = pts.map((q) => q.rank);
+            const row = {
+                student: stu, ranks, pos, scores, rates, rel, classPct, layers, steps, pts, tags: [], spikes: [],
+                metrics: {
+                    meanRank: mean(rkList),
+                    sdRank: sd(rkList),
+                    best: rkList.length ? Math.min(...rkList) : null,
+                    worst: rkList.length ? Math.max(...rkList) : null,
+                    meanPos: mean(pts.map((q) => q.p)),
+                    meanRate: mean(rates.filter((v) => v != null)),
+                    meanRel: mean(rel.filter((v) => v != null)),
+                    aboveAvg: rel.filter((v) => v != null && v >= 0).length,
+                    taken: rates.filter((v) => v != null).length
+                }
+            };
             if (pts.length >= 2) {
-                const first = pts[0];
-                const last = pts[pts.length - 1];
-                row.net = Object.assign({ from: first.i, to: last.i }, classifyStep(first.rk, last.rk, basis));
+                const a = pts[0];
+                const b = pts[pts.length - 1];
+                row.net = Object.assign({ from: a.i, to: b.i }, classifyStep(a.p, b.p, basis, totals[b.i].n));
             }
-            analyzeTrend(row, basis);
+            classify(row, basis, refTotal || 1);
             return row;
         });
 
-        // 每一步的全班汇总（含「远超一般波动」判定）
+        // 每一步全班汇总 + 远超一般波动 + 相邻两次名次的相关
         const stepSummary = [];
         for (let i = 1; i < K; i++) {
             const st = rows.map((r) => r.steps.find((s) => s.to === i && s.from === i - 1)).filter(Boolean);
-            stepSummary.push(summarizeSteps(i - 1, i, st, basis));
+            const sum = summarizeSteps(i - 1, i, st);
+            const both = rows.filter((r) => r.pos[i - 1] != null && r.pos[i] != null);
+            sum.rho = spearman(both.map((r) => r.pos[i - 1]), both.map((r) => r.pos[i]));
+            stepSummary.push(sum);
+            const robust = 1.4826 * sum.mad;
+            st.forEach((s) => {
+                if (robust > 0 && Math.abs(s.r - sum.medianR) > T.outlierK * robust && (s.kind === 'bigUp' || s.kind === 'bigDown')) s.outlier = true;
+            });
         }
-        const cumulative = K >= 3 ? summarizeSteps(0, K - 1, rows.map((r) => (r.ranks[0] != null && r.ranks[K - 1] != null ? classifyStep(r.ranks[0], r.ranks[K - 1], basis) : null)).filter(Boolean), basis) : null;
-        // 把「远超一般波动」标到学生的那一步上
-        stepSummary.forEach((sum) => {
-            rows.forEach((r) => {
-                const s = r.steps.find((x) => x.from === sum.from && x.to === sum.to);
-                if (s && sum.mad > 0 && Math.abs(s.r - sum.medianR) > T.outlierK * 1.4826 * sum.mad && (s.kind === 'bigUp' || s.kind === 'bigDown')) s.outlier = true;
+        // 分数和名次走向不一致：比班级平均高出的百分点明显变了（≥ 5 个点），名次却往反方向明显动了（≥ 20%）
+        //   多半是这次全年级都考得好 / 不好，或者本班整体和年级走得不一样；看名次比看分数可靠
+        const mismatch = [];
+        rows.forEach((r) => {
+            r.steps.forEach((s) => {
+                const a = r.rel[s.from];
+                const b = r.rel[s.to];
+                if (a == null || b == null) return;
+                const dRel = b - a;
+                if (Math.abs(dRel) >= 0.05 && Math.abs(s.r) >= ln(1.2) && Math.sign(dRel) !== Math.sign(s.r)) {
+                    mismatch.push({ row: r, step: s, dRel });
+                    if (s.to === K - 1) r.tags.push(dRel > 0 ? '分数比班均涨了、名次反而降' : '分数比班均降了、名次反而升');
+                }
             });
         });
+        mismatch.sort((x, y) => y.step.to - x.step.to || Math.abs(y.step.r) - Math.abs(x.step.r));
+        let cumulative = null;
+        if (K >= 3) {
+            const st = rows.filter((r) => r.pos[0] != null && r.pos[K - 1] != null).map((r) => classifyStep(r.pos[0], r.pos[K - 1], basis, totals[K - 1].n));
+            cumulative = summarizeSteps(0, K - 1, st);
+            const both = rows.filter((r) => r.pos[0] != null && r.pos[K - 1] != null);
+            cumulative.rho = spearman(both.map((r) => r.pos[0]), both.map((r) => r.pos[K - 1]));
+        }
 
-        // 头中尾流动：最早 -> 最近；三次以上另给 上一次 -> 最近
+        // 分层流动：最早 -> 最近；3 次以上另给 上一次 -> 最近
         const transitions = [];
         if (K >= 2) {
             transitions.push(transition(rows, 0, K - 1));
             if (K >= 3) transitions.push(transition(rows, K - 2, K - 1));
         }
 
-        // 临界生：最近一次在头 / 尾分界线附近
+        // 临界生：最近一次离任一分层线很近
         const boundary = [];
         if (K >= 1) {
             const last = perExam[K - 1];
-            const n = last.ranked;
-            const band = basis === 'grade' ? Math.max(T.minAbs.grade, Math.round(0.05 * (size || 0))) : Math.max(1, Math.round(0.06 * n));
+            const band = basis === 'grade' ? Math.max(T.minAbs.grade, Math.round(T.bandFrac.grade * last.total)) : Math.max(1, Math.round(T.bandFrac.class * last.total));
+            boundary.band = band;
             rows.forEach((r) => {
                 const rk = r.ranks[K - 1];
                 if (rk == null) return;
-                const { head, tail } = last.cuts;
-                if (Math.abs(rk - head) <= band && tail > head) {
-                    boundary.push({ row: r, rank: rk, line: 'head', inside: rk <= head, gap: Math.abs(rk - head) });
-                    r.tags.push(rk <= head ? '头部边缘' : '差一点进头部');
-                } else if (Math.abs(rk - tail) <= band && tail > head) {
-                    boundary.push({ row: r, rank: rk, line: 'tail', inside: rk > tail, gap: Math.abs(rk - tail) });
-                    r.tags.push(rk > tail ? '刚进尾部' : '尾部边缘');
-                }
+                let bestLine = null;
+                last.cuts.forEach((cut, li) => {
+                    const gap = Math.abs(rk - cut - 0.5) - 0.5;   // rk ≤ cut 在线内
+                    if (gap <= band && (!bestLine || gap < bestLine.gap)) bestLine = { line: li, gap: Math.round(gap), inside: rk <= cut, cut };
+                });
+                if (!bestLine) return;
+                // 线内：再退几名就掉到下一层；线外：再进几名就升到上一层
+                bestLine.need = bestLine.inside ? bestLine.cut - rk + 1 : rk - bestLine.cut;
+                bestLine.text = bestLine.inside ? `再退 ${bestLine.need} 名掉到${LAYER_NAMES[bestLine.line + 1]}` : `再进 ${bestLine.need} 名升到${LAYER_NAMES[bestLine.line]}`;
+                boundary.push(Object.assign({ row: r, rank: rk }, bestLine));
+                r.tags.push(bestLine.text);
             });
             boundary.sort((a, b) => a.rank - b.rank);
-            boundary.band = band;
         }
 
-        // 缺考 / 缺排名：最近一次没有名次，但之前有
+        // 缺考 / 缺排名
         const missing = [];
         if (K >= 1) {
             rows.forEach((r) => {
@@ -194,141 +367,230 @@
         // 大幅变化事件（最近的在前）
         const bigEvents = [];
         for (let i = K - 1; i >= 1; i--) {
+            const evs = [];
             rows.forEach((r) => {
                 const s = r.steps.find((x) => x.to === i && x.from === i - 1);
-                if (s && (s.kind === 'bigUp' || s.kind === 'bigDown')) bigEvents.push({ row: r, step: s });
+                if (s && (s.kind === 'bigUp' || s.kind === 'bigDown')) evs.push({ row: r, step: s });
             });
+            evs.sort((a, b) => Math.abs(b.step.r) - Math.abs(a.step.r));
+            bigEvents.push({ from: i - 1, to: i, events: evs });
         }
-        bigEvents.sort((a, b) => b.step.to - a.step.to || Math.abs(b.step.r) - Math.abs(a.step.r));
         rows.forEach((r) => {
             const s = r.steps.find((x) => x.to === K - 1);
-            if (s && s.kind === 'bigUp') r.tags.unshift('最近大幅进步');
-            if (s && s.kind === 'bigDown') r.tags.unshift('最近大幅退步');
+            // 偶发出现在倒数第二次时，最近这一步只是回到平时水平，不再另标「最近大幅…」
+            const back = r.spikes.some((sp) => sp.i === K - 2);
+            if (s && s.kind === 'bigUp' && !back) r.tags.unshift('最近大幅进步');
+            if (s && s.kind === 'bigDown' && !back) r.tags.unshift('最近大幅退步');
+            if (s && s.outlier) r.tags.unshift('远超一般波动');
         });
 
-        const pick = (t) => rows.filter((r) => r.trend === t);
-        const lists = {
-            creepUp: pick('up').filter((r) => r.creep),
-            creepDown: pick('down').filter((r) => r.creep),
-            trendUp: pick('up'),
-            trendDown: pick('down'),
-            volatile: pick('volatile'),
-            stable: pick('stable'),
-            spikes: rows.filter((r) => r.spike),
-            boundary,
-            missing,
-            bigEvents
-        };
-        ['trendUp', 'trendDown', 'creepUp', 'creepDown'].forEach((k) => lists[k].sort((a, b) => Math.abs(b.net.r) - Math.abs(a.net.r)));
+        const byType = {};
+        TYPES.forEach((t) => { byType[t.key] = []; });
+        rows.forEach((r) => byType[r.type.key].push(r));
+        Object.keys(byType).forEach((k) => byType[k].sort((a, b) => Math.abs((b.trendR || (b.net && b.net.r) || 0)) - Math.abs((a.trendR || (a.net && a.net.r) || 0))));
 
         return {
             basis,
             basisLabel: basis === 'grade' ? '年级排名' : '班级排名',
             all: all.map((x) => x.exam),
             off: Array.from(off),
-            exams: exams.map((x) => x.exam),
+            exams: ex.map((x) => x.exam),
             skipped: skipped.map((x) => x.exam),
             anyGrade,
-            size,
-            sizeEstimated,
-            cuts: cutsGrade,
+            custom: !!custom,
             perExam,
             rows,
             stepSummary,
             cumulative,
             transitions,
-            lists,
+            byType,
+            lists: { bigEvents, boundary, missing, mismatch },
             T
         };
     }
 
-    // 趋势、大起大落、偶发失常 / 超常、稳定（至少 3 次有名次）
-    function analyzeTrend(row, basis) {
+    // 给一个学生归类（全覆盖）+ 次要标签
+    function classify(row, basis, refTotal) {
         const pts = row.pts;
-        if (pts.length < 3 || !row.net) return;
+        const n = pts.length;
         const minAbs = T.minAbs[basis];
-        // 相邻两个有名次的点之间（中间缺考的跳过）
+        const setType = (key, detail) => { row.type = Object.assign({ key, detail: detail || '' }, TYPE_MAP[key]); };
+        if (n < 2) { setType('none'); return; }
+        if (n === 2) { setType(row.net.kind); return; }
+
+        const y = pts.map((q) => ln(q.p));
         const segs = [];
-        for (let k = 1; k < pts.length; k++) segs.push(classifyStep(pts[k - 1].rk, pts[k].rk, basis));
-        const netR = row.net.r;
-        const dir = Math.sign(netR);
-        const against = segs.filter((s) => s.kind !== 'flat' && Math.sign(s.r) === -dir).length;
-        const allowAgainst = Math.floor(segs.length / 3);
-        const isTrend = Math.abs(netR) >= ln(T.trendRatio) && Math.abs(row.net.d) >= minAbs && against <= allowAgainst;
-        const anyBig = segs.some((s) => s.kind === 'bigUp' || s.kind === 'bigDown');
-        const meanAbs = segs.reduce((a, s) => a + Math.abs(s.r), 0) / segs.length;
-        const hasUp = segs.some((s) => s.kind === 'smallUp' || s.kind === 'bigUp');
-        const hasDown = segs.some((s) => s.kind === 'smallDown' || s.kind === 'bigDown');
+        for (let k = 1; k < n; k++) segs.push(classifyStep(pts[k - 1].p, pts[k].p, basis, refTotal));
+        const isBig = (s) => s.kind === 'bigUp' || s.kind === 'bigDown';
 
-        let spikeTag = null;
-        // 偶发失常 / 超常：某一次明显偏离，其余几次彼此很接近
+        // 1) 趋势：Theil–Sen 斜率 × 跨度 = 趋势线首尾的累计变化
+        const ts = theilSen(pts.map((q, k) => ({ x: k, y: y[k] })));
+        const trendR = -ts.slope * (n - 1);   // > 0 = 前进
+        row.trendR = trendR;
+        row.tau = -ts.tau;
+        row.metrics.slopePct = (1 - Math.exp(ts.slope)) * 100;   // 平均每次前进百分之几（负 = 后退）
+        const fitFirst = Math.exp(ts.intercept);
+        const fitLast = Math.exp(ts.intercept + ts.slope * (n - 1));
+        const trendEq = Math.round((fitFirst - fitLast) * refTotal);
+        const tauOk = n === 3 ? Math.abs(ts.tau) === 1 : Math.abs(ts.tau) >= T.trendTau;
+        const isTrend = Math.abs(trendR) >= ln(T.trendRatio) && Math.abs(trendEq) >= minAbs && tauOk;
+
+        // 2) 台阶：先找最像两段的分界（两段各自离本段中间水平的总偏差最小），再看前后两段各自很稳、两段差距大
+        //    后一段至少 2 次，才算「稳在新位置」
+        let shift = null;
+        const minLeft = 1;
         let best = null;
-        pts.forEach((p, idx) => {
-            const others = pts.filter((_, j) => j !== idx).map((q) => ln(q.rk));
-            const m = median(others);
-            const spread = Math.max(...others.map((v) => Math.abs(v - m)));
-            const dev = ln(p.rk) - m;
-            const typical = Math.exp(m);
-            if (spread <= ln(T.spikeCalm) && Math.abs(dev) >= ln(T.spikeRatio) && Math.abs(p.rk - typical) >= minAbs) {
-                if (!best || Math.abs(dev) > Math.abs(best.dev)) best = { i: p.i, rank: p.rk, typical: Math.round(typical), dev, last: idx === pts.length - 1 };
-            }
-        });
+        const absDev = (seg) => { const m = median(seg); return seg.reduce((acc, v) => acc + Math.abs(v - m), 0); };
+        for (let s = minLeft; s <= n - 2; s++) {
+            const cost = absDev(y.slice(0, s)) + absDev(y.slice(s));
+            if (!best || cost < best.cost - 1e-9) best = { s, cost };
+        }
         if (best) {
-            best.type = best.dev > 0 ? 'low' : 'high';    // low = 失常（名次变差）
-            row.spike = best;
-            spikeTag = best.last ? (best.type === 'low' ? '最近一次失常？' : '最近一次超常？') : (best.type === 'low' ? '偶发失常' : '偶发超常');
+            const L = y.slice(0, best.s);
+            const R = y.slice(best.s);
+            const mL = median(L);
+            const mR = median(R);
+            // 段内起伏：3 次以内看最大最小之差；更长的段用稳健估计（约等于中间 2/3 的跨度），个别一次偏离不影响
+            const within = (seg) => (seg.length <= 3 ? Math.max(...seg) - Math.min(...seg) : 2 * 1.4826 * mad(seg));
+            const spread = Math.max(within(L), within(R));
+            const jump = mL - mR;   // > 0 = 前进
+            const eq = Math.round((Math.exp(mL) - Math.exp(mR)) * refTotal);
+            if (Math.abs(jump) >= ln(T.shiftRatio) && spread <= ln(T.shiftCalm) && Math.abs(jump) >= T.shiftClear * spread && Math.abs(eq) >= minAbs) {
+                shift = { at: pts[best.s].i, jump, spread };
+            }
         }
 
-        if (isTrend) {
-            row.trend = dir > 0 ? 'up' : 'down';
-            row.creep = !anyBig;
-            row.tags.push(row.creep ? (dir > 0 ? '小步累积进步' : '小步累积退步') : (dir > 0 ? '持续进步' : '持续退步'));
-        } else if (meanAbs >= ln(T.volatileRatio) && hasUp && hasDown && !(row.spike && !row.spike.last)) {   // 中间某一次失常 / 超常造成的起落，归到「偶发」，不算大起大落
-            row.trend = 'volatile';
-            row.tags.push('大起大落');
-        } else if (segs.every((s) => Math.abs(s.r) < ln(1.1) || s.kind === 'flat') && Math.abs(netR) < ln(1.1)) {
-            row.trend = 'stable';
+        // 3) 偶发：某次（不含第一次和最后一次）和前后两边都差很多、方向相同，而前后两边彼此接近（各取最多 2 次的中间水平）。
+        //    要求前后几次彼此接近，台阶前后的那一次、乱跳中的某一次都不会被误当成偶发
+        const spikes = [];
+        for (let k = 1; k < n - 1; k++) {
+            const left = median(y.slice(Math.max(0, k - 2), k));
+            const right = median(y.slice(k + 1, Math.min(n, k + 3)));
+            const dl = y[k] - left;
+            const dr = y[k] - right;
+            const m = (left + right) / 2;
+            const eq = Math.round((pts[k].p - Math.exp(m)) * refTotal);
+            const nb = y.slice(Math.max(0, k - 2), k).concat(y.slice(k + 1, Math.min(n, k + 3)));
+            const nbRange = Math.max(...nb) - Math.min(...nb);
+            if (nbRange <= ln(T.spikeCalm) && Math.sign(dl) === Math.sign(dr) && Math.min(Math.abs(dl), Math.abs(dr)) >= ln(T.spikeRatio) && Math.abs(eq) >= minAbs) {
+                spikes.push({ i: pts[k].i, rank: pts[k].rank, typical: Math.round(Math.exp(m) * (pts[k].rank / pts[k].p)), dev: y[k] - m, type: dl > 0 ? 'low' : 'high' });
+            }
+        }
+        row.spikes = spikes;
+
+        // 4) 最近突变：最后一次比之前几次（最多 4 次）的中间水平偏 30% 以上
+        let recent = null;
+        {
+            const prev = y.slice(Math.max(0, n - 5), n - 1);
+            const m = median(prev);
+            const dev = y[n - 1] - m;
+            const eq = Math.round((pts[n - 1].p - Math.exp(m)) * refTotal);
+            if (Math.abs(dev) >= ln(T.recentRatio) && Math.abs(eq) >= minAbs) recent = { dev, typical: Math.round(Math.exp(m) * (pts[n - 1].rank / pts[n - 1].p)) };
         }
 
-        if (spikeTag) row.tags.push(spikeTag);
+        const meanAbs = mean(segs.map((s) => Math.abs(s.r)));
+        const hasBigUp = segs.some((s) => s.kind === 'bigUp');
+        const hasBigDown = segs.some((s) => s.kind === 'bigDown');
+                const pct = (r) => `${Math.round((1 - Math.exp(-Math.abs(r))) * 100)}%`;
+
+        // 算「乱跳」时不算偶发那一次前后的两步（偶发本来就会带出两步大的）
+        const spikeIdx = new Set(spikes.map((sp) => pts.findIndex((q) => q.i === sp.i)));
+        const calmSegs = segs.filter((_, k) => !spikeIdx.has(k) && !spikeIdx.has(k + 1));
+        const medAbs = calmSegs.length ? median(calmSegs.map((s) => Math.abs(s.r))) : 0;
+        // 小步累积 vs 持续：大幅的那几步贡献了不到一半的趋势 = 小步累积
+        const bigShare = Math.abs(trendR) > 0 ? segs.filter((s) => isBig(s) && Math.sign(s.r) === Math.sign(trendR)).reduce((acc, s) => acc + Math.abs(s.r), 0) / Math.abs(y[0] - y[n - 1] || trendR) : 0;
+        const creepLike = bigShare < 0.5;
+        const volatileLike = meanAbs >= ln(T.volatileRatio) && hasBigUp && hasBigDown;
+        // 5 次及以上、多数步子都大（每步的中位数 ≥ 20%）：整体就是乱跳，个别「偶发」「最近突变」只是乱跳的一部分
+        const chaotic = n >= 5 && volatileLike && medAbs >= ln(T.chaosMedian);
+        // 前面几次没有走势、只有最后一步变了：算最近突变，不算持续趋势
+        let prevFlat = false;
+        if (recent) {
+            const tp = theilSen(pts.slice(0, n - 1).map((q, k) => ({ x: k, y: y[k] })));
+            prevFlat = Math.abs(tp.slope * (n - 2)) < ln(1.1);
+        }
+        const setVolatile = () => {
+            // 大幅升降都有：首尾相比仍明显前进 / 后退的，单独归为「波动中上升 / 下滑」
+            const netR = y[0] - y[n - 1];
+            if (Math.abs(netR) >= ln(T.bigRatio) && Math.abs(Math.round((pts[0].p - pts[n - 1].p) * refTotal)) >= minAbs) setType(netR > 0 ? 'swingUp' : 'swingDown', `首尾相比${netR > 0 ? '前进' : '后退'}约 ${pct(netR)}`);
+            else setType('volatile');
+        };
+        const sdY = sd(y);
+
+        if (chaotic) setVolatile();
+        else if (isTrend && creepLike) setType(trendR > 0 ? 'creepUp' : 'creepDown', `趋势线累计约 ${pct(trendR)}`);
+        else if (shift) setType(shift.jump > 0 ? 'shiftUp' : 'shiftDown', `从第 ${shift.at + 1} 次起`);
+        else if (recent && prevFlat) setType(recent.dev > 0 ? 'recentDown' : 'recentUp', `平时约第 ${recent.typical} 名`);
+        else if (isTrend) setType(trendR > 0 ? 'trendUp' : 'trendDown', `趋势线累计约 ${pct(trendR)}`);
+        else if (spikes.length && (n < 8 || spikes.some((sp) => sp.i >= pts[n - 5].i))) {
+            // 8 次以上只看最近 4 次里的偶发；更早的一次偶发只当标签，不决定类型
+            const sp = spikes.slice().sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev))[0];
+            setType(sp.type === 'low' ? 'spikeLow' : 'spikeHigh', spikes.length > 1 ? `共 ${spikes.length} 次` : '');
+        } else if (recent) setType(recent.dev > 0 ? 'recentDown' : 'recentUp', `平时约第 ${recent.typical} 名`);
+        else if (volatileLike) setVolatile();
+        else if (sdY <= ln(T.stableSd) && segs.every((s) => Math.abs(s.r) < ln(T.stableStep) || s.kind === 'flat')) setType('stable');
+        else setType('drift', Math.abs(trendR) >= ln(1.1) ? (trendR > 0 ? '略偏进步' : '略偏退步') : '');
+
+        // 次要标签：偶发（类型不是偶发时也标出来）、最近突变、近期转向（6 次以上）
+        if (row.type.key !== 'spikeLow' && row.type.key !== 'spikeHigh') {
+            spikes.forEach((sp) => row.tags.push(`第 ${sp.i + 1} 次${sp.type === 'low' ? '失常' : '超常'}`));
+        }
+        if (recent && ['stable', 'drift', 'spikeLow', 'spikeHigh'].includes(row.type.key)) {
+            row.tags.push(recent.dev > 0 ? '最近突然下滑' : '最近突然上升');
+        }
+        if (n >= 6) {
+            const tail = pts.slice(-4);
+            const t2 = theilSen(tail.map((q, k) => ({ x: k, y: ln(q.p) })));
+            const r2 = -t2.slope * 3;
+            if (Math.abs(r2) >= ln(T.trendRatio) && Math.abs(t2.tau) >= 0.66) {
+                const same = Math.sign(r2) === Math.sign(trendR) && isTrend;
+                if (!same) row.tags.push(r2 > 0 ? '近期转好' : '近期转差');
+            }
+        }
     }
 
-    function summarizeSteps(from, to, steps, basis) {
+    function summarizeSteps(from, to, steps) {
         const count = { bigUp: 0, smallUp: 0, flat: 0, smallDown: 0, bigDown: 0 };
         let sumSmall = 0;
         let sumBig = 0;
         steps.forEach((s) => {
             count[s.kind]++;
-            if (s.kind === 'bigUp' || s.kind === 'bigDown') sumBig += s.d; else sumSmall += s.d;
+            if (s.kind === 'bigUp' || s.kind === 'bigDown') sumBig += s.eq; else sumSmall += s.eq;
         });
         const rs = steps.map((s) => s.r);
         const medianR = rs.length ? median(rs) : 0;
-        const mad = rs.length ? median(rs.map((v) => Math.abs(v - medianR))) : 0;
-        return { from, to, n: steps.length, count, sumSmall, sumBig, medianR, mad, basis };
+        return { from, to, n: steps.length, count, sumSmall, sumBig, medianR, mad: rs.length ? mad(rs) : 0, sdR: rs.length >= 2 ? sd(rs) : null };
     }
 
     function transition(rows, a, b) {
-        const m = [[[], [], []], [[], [], []], [[], [], []]];
+        const m = [0, 1, 2, 3, 4].map(() => [[], [], [], [], []]);
         rows.forEach((r) => {
-            const s1 = r.segs[a];
-            const s2 = r.segs[b];
+            const s1 = r.layers[a];
+            const s2 = r.layers[b];
             if (s1 == null || s2 == null) return;
             m[s1][s2].push(r);
         });
         return { from: a, to: b, matrix: m };
     }
 
-    // 「前进 / 后退 N 名」
     function deltaText(d) {
         if (!d) return '持平';
         return d > 0 ? `前进 ${d} 名` : `后退 ${-d} 名`;
     }
-    // 变化幅度（百分比，相对旧名次）
-    function pctText(oldRank, newRank) {
-        if (!oldRank || !newRank) return '';
-        const p = Math.round(((oldRank - newRank) / oldRank) * 100);
+    // r -> 「↑12%」「↓30%」（相对旧位置）
+    function rText(r) {
+        const p = Math.round((1 - Math.exp(-r)) * 100);
         return p > 0 ? `↑${p}%` : p < 0 ? `↓${-p}%` : '0%';
     }
+    // 位置 -> 「前 23%」
+    function posText(p) {
+        if (p == null) return '—';
+        return `前 ${Math.max(1, Math.round(p * 100))}%`;
+    }
 
-    window.ExamAnalysis = { analyze, classifyStep, segmentOf, deltaText, pctText, median, SEG_LABELS, KIND_LABELS, T };
+    window.ExamAnalysis = {
+        analyze, classifyStep, layerOf, layerRange, defaultCuts, deltaText, rText, posText,
+        median, mean, sd, variance, quantile, spearman, theilSen,
+        KIND_LABELS, LAYER_NAMES, TYPES, TYPE_MAP, T
+    };
 })();
