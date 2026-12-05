@@ -1,4 +1,5 @@
 // examsPage.js —— 考试页外壳（二级标签）+「考试」视图（列表 + 单场详情/统计/导入导出）
+// 「📊 成绩分析」子标签（1.56.0）在 examAnalysisPage.js
 // 全局命名空间：window.ExamsPage
 // 学生趋势在导航页「📈 学生趋势」，考试那一块在 examStudent.js
 
@@ -8,7 +9,8 @@
     const esc = (s) => Utils.escapeHtml(s);
     const LS_TAB = 'teachingPanel.ui.examTab';
     const TABS = [
-        { key: 'exams', label: '📋 考试' }
+        { key: 'exams', label: '📋 考试' },
+        { key: 'analysis', label: '📊 成绩分析' }
     ];
     const ui = { tab: Utils.lsGet(LS_TAB, 'exams'), selectedId: null };
 
@@ -27,6 +29,7 @@
         `;
         el.querySelectorAll('[data-subtab]').forEach((btn) => btn.addEventListener('click', () => openTab(btn.dataset.subtab)));
         const view = el.querySelector('#exam-view');
+        if (ui.tab === 'analysis') { ExamAnalysisPage.render(view); return; }
         renderExams(view);
         flashPending(view);
     }
