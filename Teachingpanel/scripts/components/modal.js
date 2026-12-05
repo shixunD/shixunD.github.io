@@ -58,7 +58,8 @@
         });
     }
 
-    // open({title, html, wide, onMount(body, close)}) -> close()
+    // open({title, html, wide, headerButtons, onMount(body, close)}) -> close()
+    // headerButtons：[{label, title, onClick}]，放在标题栏右侧、✕ 左边（如导入弹窗的「复制AI处理prompt」，见 aiPrompts.js）
     // 点遮罩 / Esc / 右上角 ✕ / 「取消」（data-dialog-close）均视为放弃：表单已有改动（文字、选项、照片增删）时先弹窗询问是否放弃；
     // 「保存」走各弹窗自己调用的 close()，不询问。是否有改动 = 打开后弹窗内容的快照与现在不同（见 snapshot）。
     // 同一时刻只保留一个表单弹窗：再次打开会先关掉上一个，避免连续快速操作时弹窗叠罗汉。
@@ -66,7 +67,7 @@
 
     function open(opts) {
         if (current) current();
-        const { title = '', html = '', wide = false, onMount } = opts || {};
+        const { title = '', html = '', wide = false, headerButtons = [], onMount } = opts || {};
 
         const overlay = document.createElement('div');
         overlay.className = 'dialog-overlay';
@@ -74,6 +75,7 @@
             <div class="dialog-box ${wide ? 'dialog-wide' : ''}" role="dialog" aria-modal="true">
                 <div class="dialog-header">
                     <h2>${esc(title)}</h2>
+                    ${headerButtons.length ? `<div class="dialog-header-actions">${headerButtons.map((b, i) => `<button type="button" class="btn-secondary btn-sm" data-header-btn="${i}" title="${esc(b.title || '')}">${esc(b.label)}</button>`).join('')}</div>` : ''}
                     <button type="button" class="dialog-close-btn" data-dialog-close title="关闭">✕</button>
                 </div>
                 <div class="dialog-body">${html}</div>
@@ -81,6 +83,10 @@
         `;
 
         const bodyEl = overlay.querySelector('.dialog-body');
+        overlay.querySelectorAll('[data-header-btn]').forEach((btn) => btn.addEventListener('click', () => {
+            const b = headerButtons[Number(btn.dataset.headerBtn)];
+            if (b && b.onClick) b.onClick();
+        }));
 
         // 内容快照：表单控件的值 + 去掉照片 src 的 HTML（涵盖选中状态、日期块、已选日期、照片增删）
         function snapshot() {

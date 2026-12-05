@@ -49,6 +49,7 @@ const URLS_TO_CACHE = [
     './scripts/utils.js',
     './scripts/components/classSwitcher.js',
     './scripts/components/modal.js',
+    './scripts/components/aiPrompts.js',
     './scripts/vendor/pinyinData.js',
     './scripts/components/nameSearch.js',
     './scripts/components/studentTrend.js',

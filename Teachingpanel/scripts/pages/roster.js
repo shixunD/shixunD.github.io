@@ -132,6 +132,7 @@
     function openBulkAdd() {
         Modal.open({
             title: '批量添加学生',
+            headerButtons: [AiPrompts.headerButton(AiPrompts.ROSTER_IMPORT)],
             html: `
                 <div class="hint">每行一个学生，格式「学号 姓名」（也支持「姓名 学号」或只写姓名——会自动接着现有最大学号编号）。可以直接从 Excel 复制两列粘贴进来。同名学生会被跳过。中途转入的学生，添加后在「编辑」里填入班日期。</div>
                 <textarea rows="10" data-text placeholder="1 杨迪&#10;2 罗门&#10;3 张三"></textarea>

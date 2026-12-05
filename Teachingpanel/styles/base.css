@@ -192,6 +192,8 @@ label { font-size: 0.86rem; color: var(--text-secondary); }
 .dialog-box.dialog-wide { width: min(760px, 100%); }
 .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.6rem; }
 .dialog-header h2 { margin: 0; font-size: 1.08rem; }
+.dialog-header-actions { margin-left: auto; display: flex; gap: 0.4rem; flex-shrink: 0; }
+.dialog-header-actions + .dialog-close-btn { margin-left: -0.5rem; }
 .dialog-close-btn {
     background: transparent; border: none; font-size: 1.1rem; cursor: pointer;
     color: var(--text-secondary); width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
