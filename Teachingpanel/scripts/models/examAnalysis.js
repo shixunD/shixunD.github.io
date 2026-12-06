@@ -41,6 +41,12 @@
     const KIND_LABELS = { bigUp: '大幅进步', smallUp: '小幅进步', flat: '基本不变', smallDown: '小幅退步', bigDown: '大幅退步' };
     const LAYER_NAMES = Array.from({ length: 10 }, (_, i) => `第${i + 1}层`);
     // 层数：2～10，其他值用默认 5
+    // 多段对比分几段：2～K；没填时 4 次及以上默认 3 段，否则 2 段
+    function segCount(v, K) {
+        const x = Math.round(Number(v));
+        const d = K >= 4 ? 3 : 2;
+        return Math.max(2, Math.min(Math.max(2, K), x >= 2 ? x : d));
+    }
     function layerCount(v) {
         const k = Math.round(Number(v));
         return k >= 2 && k <= T.maxLayers ? k : T.layers;
@@ -332,17 +338,18 @@
         //   ① 前一半考试的平均 → 后一半的平均（奇数次时中间那次两边都算），3 次及以上才有；
         //   ② 自定义两组（cfg.cmpA / cmpB = 考试 id），前一组的最后一次必须早于后一组的第一次。
         // 每人每组取「位置」的平均（名次 ÷ 参考人数），显示时用平均名次；分层按这组的平均参考人数分。
+        // 一人在一组考试里的平均位置 / 平均名次（缺的那次不算）
+        const avgOf = (r, G) => {
+            const ps = G.map((i) => r.pos[i]).filter((v) => v != null);
+            const rk = G.map((i) => r.ranks[i]).filter((v) => v != null);
+            return ps.length ? { p: mean(ps), rank: mean(rk), n: ps.length } : null;
+        };
         const groupCompare = (A, B, kind) => {
             const meanTotal = (G) => mean(G.map((i) => totals[i].n));
             const tA = meanTotal(A);
             const tB = meanTotal(B);
             const cutsA = defaultCuts(tA, basis, nL);
             const cutsB = defaultCuts(tB, basis, nL);
-            const avg = (r, G) => {
-                const ps = G.map((i) => r.pos[i]).filter((v) => v != null);
-                const rk = G.map((i) => r.ranks[i]).filter((v) => v != null);
-                return ps.length ? { p: mean(ps), rank: mean(rk), n: ps.length } : null;
-            };
             const m = Array.from({ length: nL }, () => Array.from({ length: nL }, () => []));
             const ra = {};
             const rb = {};
@@ -350,8 +357,8 @@
             const pa = [];
             const pb = [];
             rows.forEach((r) => {
-                const a = avg(r, A);
-                const b = avg(r, B);
+                const a = avgOf(r, A);
+                const b = avgOf(r, B);
                 if (!a || !b) return;
                 ra[r.student.id] = Math.round(a.rank);
                 rb[r.student.id] = Math.round(b.rank);
@@ -380,6 +387,56 @@
         const custom = cmpValid ? groupCompare(cmpA, cmpB, 'custom') : null;
         const compare = { a: cmpA, b: cmpB, valid: cmpValid, halves, custom };
         [halves, custom].forEach((g) => { if (g) transitions.push(g.transition); });
+
+        // 多段考试对比（1.57.5，Auson）：把参与分析的 K 次考试按时间分成 x 段，每段次数一样（size = ⌈K/x⌉）；
+        //   分不均时相邻两段共用中间的考试（第 i 段从 round(i·(K−size)/(x−1)) 开始），比如 4 次分 3 段 = 1-2、2-3、3-4。
+        //   分 2 段 = 前一半 → 后一半。每人每段取平均位置，看长期平均怎么变。3 次及以上才有。
+        let segments = null;
+        if (K >= 3) {
+            const segN = segCount(c.segs, K);
+            const size = Math.ceil(K / segN);
+            const groups = Array.from({ length: segN }, (_, i) => {
+                const st = Math.round((i * (K - size)) / (segN - 1));
+                return Array.from({ length: size }, (_, k) => st + k);
+            });
+            const segs = groups.map((G) => {
+                const tot = mean(G.map((i) => totals[i].n));
+                const cuts = defaultCuts(tot, basis, nL);
+                const avgs = {};
+                const layers = Array(nL).fill(0);
+                const rks = [];
+                rows.forEach((r) => {
+                    const a = avgOf(r, G);
+                    if (!a) return;
+                    avgs[r.student.id] = a;
+                    layers[layerOf(Math.max(1, Math.round(a.p * tot)), cuts)]++;
+                    rks.push(a.rank);
+                });
+                return { idx: G, total: tot, n: rks.length, meanRank: mean(rks), medianRank: rks.length ? median(rks) : null, layers, avgs };
+            });
+            const steps = groups.slice(1).map((G, i) => groupCompare(groups[i], G, 'seg').summary);
+            const overall = segN > 2 ? groupCompare(groups[0], groups[segN - 1], 'seg').summary : null;
+            const isUp = (k) => k === 'bigUp' || k === 'smallUp';
+            const isDown = (k) => k === 'bigDown' || k === 'smallDown';
+            const students = [];
+            const count = { up: 0, down: 0, flat: 0, mixed: 0 };
+            rows.forEach((r) => {
+                const path = segs.map((sg) => sg.avgs[r.student.id] || null);
+                if (path.some((x) => !x)) return;
+                const kinds = path.slice(1).map((a, i) => classifyStep(path[i].p, a.p, basis, segs[i + 1].total).kind);
+                const all = classifyStep(path[0].p, path[segN - 1].p, basis, segs[segN - 1].total);
+                // 持续进步：首段 → 末段是进步，中间没有哪一段退步；持续退步反过来；每段都基本不变 = 平稳；其余 = 有起伏
+                let dir = 'mixed';
+                if (isUp(all.kind) && !kinds.some(isDown)) dir = 'up';
+                else if (isDown(all.kind) && !kinds.some(isUp)) dir = 'down';
+                else if (all.kind === 'flat' && kinds.every((k) => k === 'flat')) dir = 'flat';
+                count[dir]++;
+                students.push({ row: r, ranks: path.map((a) => Math.round(a.rank)), r: all.r, kind: all.kind, kinds, dir });
+            });
+            students.sort((a, b) => b.r - a.r);
+            segs.forEach((sg) => { delete sg.avgs; });
+            segments = { n: segN, size, groups, segs, steps, overall, students, count };
+        }
 
         // 临界生：最近一次离任一分层线很近
         const boundary = [];
@@ -456,6 +513,7 @@
             stepSummary,
             cumulative,
             compare,
+            segments,
             transitions,
             byType,
             lists: { bigEvents, boundary, missing, mismatch },
@@ -646,7 +704,7 @@
     }
 
     window.ExamAnalysis = {
-        analyze, classifyStep, layerCount, layerOf, layerRange, defaultCuts, deltaText, rText, posText,
+        analyze, classifyStep, layerCount, segCount, layerOf, layerRange, defaultCuts, deltaText, rText, posText,
         median, mean, sd, variance, quantile, spearman, theilSen,
         KIND_LABELS, LAYER_NAMES, TYPES, TYPE_MAP, T
     };

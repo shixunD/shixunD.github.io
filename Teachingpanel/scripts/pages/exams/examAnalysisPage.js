@@ -76,6 +76,7 @@
         const K = res.exams.length;
         view.innerHTML = `
             <div class="card ea-card">
+                ${K ? '<button type="button" class="btn-secondary btn-sm ea-pdf" data-ea-pdf title="生成 A4 版面，在打印窗口里选「另存为 PDF」">🖨️ 导出 PDF</button>' : ''}
                 ${controlsHtml(res, cfg)}
                 ${guideHtml(res)}
             </div>
@@ -86,9 +87,8 @@
                 ${summaryHtml(res)}
                 ${chartsHtml(res)}
                 ${overviewHtml(res)}
-                ${K >= 2 ? compareHtml(res) : ''}
-                ${K >= 2 ? stepsHtml(res) : ''}
-                ${K >= 2 ? transitionsHtml(res) : ''}
+                ${K >= 2 ? changeCardHtml(res) : ''}
+                ${segmentsHtml(res)}
                 ${K >= 2 ? typesHtml(res) : ''}
                 ${tableHtml(res)}
             `}
@@ -306,7 +306,17 @@
             </div>`;
     }
 
-    // ---------- 两组考试对比（1.57.3，Auson）：点泡泡选前一组、后一组，前一组必须都早于后一组 ----------
+    // ---------- 两组考试对比 + 每一步的变化 + 分层流动：三块关系紧，放在同一张卡里，中间用分隔线隔开（1.57.5，Auson） ----------
+    function changeCardHtml(res) {
+        return `
+            <div class="card ea-change-card">
+                ${compareHtml(res)}
+                ${stepsHtml(res)}
+                ${transitionsHtml(res)}
+            </div>`;
+    }
+
+    // 两组考试对比（1.57.3，Auson）：点泡泡选前一组、后一组，前一组必须都早于后一组
     function compareHtml(res) {
         const C = res.compare;
         const K = res.exams.length;
@@ -323,50 +333,80 @@
             const s = C.custom.summary;
             const up = s.count.bigUp + s.count.smallUp;
             const down = s.count.bigDown + s.count.smallDown;
-            status = `<b>前一组</b> ${groupName(res, C.a)}<span class="ea-arrow">→</span><b>后一组</b> ${groupName(res, C.b)}：${n(s.n)} 人，进步 ${n(up)} 人（大幅 ${s.count.bigUp}），退步 ${n(down)} 人（大幅 ${s.count.bigDown}），全班中位变化 ${n(rText(s.medianR))}。详细见下面「每一步的变化」最后一行和「分层流动」最后一张表。`;
+            status = `<div class="ea-cmp-line"><b>前一组</b> ${groupName(res, C.a)}</div>
+                <div class="ea-cmp-line"><span class="ea-arrow">→</span><b>后一组</b> ${groupName(res, C.b)}</div>
+                <div class="ea-cmp-line">${n(s.n)} 人：进步 ${n(up)} 人（大幅 ${s.count.bigUp}），退步 ${n(down)} 人（大幅 ${s.count.bigDown}），全班中位变化 ${n(rText(s.medianR))}。详细见下面「每一步的变化」和「分层流动」的最后一张表。</div>`;
         } else if (C.a.length && !C.b.length) status = '再在「后一组」里选考试。';
         else if (!C.a.length && C.b.length) status = '再在「前一组」里选考试。';
         else status = '还没选。比如想看期中前后：前一组点期中之前的几次，后一组点期中之后的几次。';
         return `
-            <div class="card">
+            <section class="ea-sub ea-sub-top">
                 <h3 class="section-title ea-first">两组考试对比</h3>
-                <p class="hint">最近一次可能有偶然波动，所以除了拿最早、上一次和最近一次比，还可以拿两组考试的平均来比：每人每组取平均位置（名次 ÷ 参考人数的平均），再看前后变化。${C.halves ? `已经自动算了「前一半 → 后一半」（${K} 次考试${K % 2 ? '，中间那次两边都算' : ''}）。` : ''}下面可以自己选两组，前一组的考试必须都在后一组之前；选了马上算，结果放在「每一步的变化」和「分层流动」里。</p>
+                <p class="hint">最近一次可能有偶然波动，所以除了拿上一次和最近一次比，还可以拿两组考试的平均来比：每人每组取平均位置（名次 ÷ 参考人数的平均），再看前后变化。${C.halves ? `已经自动算了「前一半 → 后一半」（${K} 次考试${K % 2 ? '，中间那次两边都算' : ''}）。` : ''}</p>
+                <p class="hint">下面可以自己选两组，前一组的考试必须都在后一组之前；选了马上算，结果放在下面「每一步的变化」和「分层流动」里。</p>
                 <div class="ea-row ea-cmp-row"><span class="ea-label">前一组</span><div class="ea-chips">${bubbles('a')}</div></div>
                 <div class="ea-row ea-cmp-row"><span class="ea-label">后一组</span><div class="ea-chips">${bubbles('b')}</div></div>
-                <p class="ea-cmp-status">${status}${C.a.length || C.b.length ? ' <button type="button" class="btn-secondary btn-sm" data-cmp-clear>清空</button>' : ''}</p>
-            </div>`;
+                <div class="ea-cmp-status">${status}${C.a.length || C.b.length ? ' <button type="button" class="btn-secondary btn-sm" data-cmp-clear>清空</button>' : ''}</div>
+            </section>`;
     }
 
-    // ---------- 每一步的变化 ----------
-    function stepsHtml(res) {
+    // ---------- 每一步的变化（1.57.5 重新排版）：比较的两头分两行写，各档人数下面一条构成色条，名次合计拆两行 ----------
+    const signed = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0');
+    // groups: [{ title, rows: [{ s: 汇总, top: 第一行 html, bottom: 第二行 html }] }]
+    function stepTable(res, groups) {
         const grade = res.basis === 'grade';
-        const signed = (v) => (v > 0 ? `+${v}` : String(v));
-        const rowHtml = (s, label) => {
+        const cols = grade ? 11 : 10;
+        const row = (x) => {
+            const s = x.s;
             const c = s.count;
+            const tot = s.n || 1;
+            const mix = Object.keys(KIND_COLORS).map((k) => (c[k] ? `<i style="width:${(c[k] / tot) * 100}%;background:${KIND_COLORS[k]}"></i>` : '')).join('');
             return `<tr>
-                <td class="ea-sticky ea-exam-cell">${label}</td><td>${n(s.n)}</td>
+                <td class="ea-sticky ea-step-cell"><div class="ea-step-top">${x.top}</div><div class="ea-step-bottom"><span class="ea-arrow">→</span>${x.bottom}</div><div class="ea-mix">${mix}</div></td>
+                <td>${n(s.n)}</td>
                 <td class="ea-up">${c.bigUp}</td><td class="ea-up-s">${c.smallUp}</td><td>${c.flat}</td><td class="ea-down-s">${c.smallDown}</td><td class="ea-down">${c.bigDown}</td>
                 <td>${s.n ? n(rText(s.medianR)) : na}</td>
                 <td>${s.sdR == null ? na : n(`${Math.round((Math.exp(s.sdR) - 1) * 100)}%`)}</td>
                 <td>${s.rho == null ? na : n(fmt(s.rho, 2))}</td>
-                ${grade ? `<td class="ea-nowrap">${n(signed(s.sumSmall + s.sumBig))}<small>（小幅 ${signed(s.sumSmall)} / 大幅 ${signed(s.sumBig)}）</small></td>` : ''}
+                ${grade ? `<td class="ea-sum-cell">${n(signed(s.sumSmall + s.sumBig))}<div class="ea-sum-parts"><span>小幅 ${signed(s.sumSmall)}</span><span>大幅 ${signed(s.sumBig)}</span></div></td>` : ''}
             </tr>`;
         };
-        const body = res.stepSummary.map((s) => rowHtml(s, `${exName(res.exams[s.from])}<span class="ea-arrow">→</span>${exName(res.exams[s.to])}`)).join('') +
-            (res.cumulative ? rowHtml(res.cumulative, '<b>累计：最早 → 最近</b>') : '') +
-            [res.compare.halves, res.compare.custom].filter(Boolean).map((g) => rowHtml(g.summary, cmpLabel(res, g.transition))).join('');
+        const body = groups.filter((g) => g.rows.length).map((g) => `
+            ${g.title ? `<tr class="ea-tr-group"><td colspan="${cols}"><span>${g.title}</span></td></tr>` : ''}
+            ${g.rows.map(row).join('')}`).join('');
         return `
-            <div class="card">
-                <h3 class="section-title ea-first">每一步的变化（小幅变化怎么看）</h3>
-                <p class="hint">每行是相邻两次考试之间全班各档人数。大多数人落在小幅和基本不变是正常的；${res.cumulative ? '「累计」行直接拿最早和最近比，小幅会累积成大幅。' : ''}${res.compare.halves || res.compare.custom ? '「前一半 → 后一半」「自定义」行比的是两组考试的平均位置，不怕某一次偶然考好考坏。' : ''}「波动大小」= 这一步全班位置变化的标准差，越大说明这次名次变动越剧烈；「名次相关」越接近 1 = 排序越稳定${grade ? '；「名次合计」= 所有人前进（+）后退（−）名数的总和（按参考人数换算），拆成小幅和大幅各贡献多少' : ''}。</p>
-                <div class="ea-scroll"><table class="simple-table ea-table">
-                    <thead><tr><th class="ea-sticky">两次考试</th><th>人数</th><th>大幅<br>进步</th><th>小幅<br>进步</th><th>基本<br>不变</th><th>小幅<br>退步</th><th>大幅<br>退步</th><th>全班<br>中位变化</th><th>波动<br>大小</th><th>名次<br>相关</th>${grade ? '<th>名次合计</th>' : ''}</tr></thead>
-                    <tbody>${body}</tbody>
-                </table></div>
-            </div>`;
+            <div class="ea-scroll"><table class="simple-table ea-table ea-steps">
+                <thead><tr><th class="ea-sticky">比较</th><th>人数</th><th class="ea-up">大幅<br>进步</th><th class="ea-up-s">小幅<br>进步</th><th>基本<br>不变</th><th class="ea-down-s">小幅<br>退步</th><th class="ea-down">大幅<br>退步</th><th>全班<br>中位变化</th><th>波动<br>大小</th><th>名次<br>相关</th>${grade ? '<th>名次<br>合计</th>' : ''}</tr></thead>
+                <tbody>${body}</tbody>
+            </table></div>`;
+    }
+    function stepLegend(res) {
+        const grade = res.basis === 'grade';
+        return `<ul class="ea-legend-list">
+            <li>大多数人落在小幅和基本不变是正常的；名字下面的色条是这一行各档人数的占比（绿 = 进步，灰 = 基本不变，红 = 退步）。</li>
+            <li><b>全班中位变化</b>：全班位置变化的中位数，↑ = 整体往前。</li>
+            <li><b>波动大小</b>：全班位置变化的标准差，越大说明这次名次变动越剧烈。</li>
+            <li><b>名次相关</b>：前后排序的相关系数，越接近 1 排序越稳定。</li>
+            ${grade ? '<li><b>名次合计</b>：所有人前进（+）后退（−）名数的总和（按参考人数换算），下面拆成小幅、大幅各贡献多少。</li>' : ''}
+        </ul>`;
+    }
+    function groupLabel(res, t) {
+        const tag = t.group === 'halves' ? ['前一半', '后一半'] : ['前一组', '后一组'];
+        return { top: `<b>${tag[0]}</b> ${groupName(res, t.from)}`, bottom: `<b>${tag[1]}</b> ${groupName(res, t.to)}` };
+    }
+    function stepsHtml(res) {
+        // 1.57.5：去掉「累计：最早 → 最近」这一行（Auson：前一半 → 后一半已经能很好地替代它）
+        const adj = res.stepSummary.map((s) => ({ s, top: exName(res.exams[s.from]), bottom: exName(res.exams[s.to]) }));
+        const grp = [res.compare.halves, res.compare.custom].filter(Boolean).map((g) => Object.assign({ s: g.summary }, groupLabel(res, g.transition)));
+        return `
+            <section class="ea-sub">
+                <h3 class="ea-sub-title">每一步的变化（小幅变化怎么看）</h3>
+                <p class="hint">每行是两次考试（或两组考试的平均）之间，全班落在各档的人数。${grp.length ? '「两组平均」比的是两组考试的平均位置，不怕某一次偶然考好考坏。' : ''}</p>
+                ${stepTable(res, [{ title: grp.length ? '相邻两次' : '', rows: adj }, { title: '两组平均', rows: grp }])}
+                ${stepLegend(res)}
+            </section>`;
     }
 
-    // ---------- 分层流动：矩阵只放人数，跨层的名单列在下面 ----------
     function transitionsHtml(res) {
         const LN = res.layerNames;
         const one = (t, ti) => {
@@ -401,10 +441,114 @@
                 </div>`;
         };
         return `
-            <div class="card">
-                <h3 class="section-title ea-first">分层流动</h3>
+            <section class="ea-sub">
+                <h3 class="ea-sub-title">分层流动</h3>
                 <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，跨的层数越多颜色越深（比如第3层→第1层和第4层→第2层一样深，第5层→第1层最深），格子里的数字是人数。点有人数的格子，框出这几个人（按 Esc、点页面上别的地方或点另一个格子取消）。${res.exams.length >= 3 ? '依次是：最早 → 最近（长期）、上一次 → 最近（最近一步）' : ''}${res.compare.halves ? '、前一半平均 → 后一半平均（两组各取平均位置，按平均名次分层，不怕某一次偶然波动）' : ''}${res.compare.custom ? '、自定义两组' : ''}${res.exams.length >= 3 ? '。' : ''}</p>
                 <div class="ea-matrices">${res.transitions.map(one).join('')}</div>
+            </section>`;
+    }
+
+
+    // ---------- 多段考试对比（1.57.5，Auson）：按时间把考试分成等量的几段，看长期平均怎么变 ----------
+    function segmentsHtml(res) {
+        const S = res.segments;
+        if (!S) return '';
+        const K = res.exams.length;
+        const grade = res.basis === 'grade';
+        const LN = res.layerNames;
+        const overlap = S.size * S.n > K;
+        const segName = (i) => `第${i + 1}段`;
+        const segDates = (i) => `<small class="ea-seg-dates">${S.groups[i].map((k) => esc(md(res.exams[k]))).join('、')}</small>`;
+        const segList = S.groups.map((G, i) => `
+            <div class="ea-seg">
+                <div class="ea-seg-name">${segName(i)}<small>${G.length} 次</small></div>
+                <div class="ea-seg-exams">${G.map((k) => `<div>${exName(res.exams[k])}</div>`).join('')}</div>
+            </div>`).join('');
+        // ① 各段全班情况（年级口径才有意义：班级口径下全班平均名次每次都一样）
+        let classPart = '';
+        if (grade) {
+            const mr = S.segs.map((sg) => (sg.meanRank == null ? '—' : Math.round(sg.meanRank)));
+            const rowsHtml = S.segs.map((sg, i) => {
+                const tot = sg.n || 1;
+                const bar = sg.layers.map((v, li) => (v ? `<i style="width:${(v / tot) * 100}%;background:${layerColor(li, res.nLayers)}" title="${LN[li]} ${v} 人">${v / tot >= 0.07 ? v : ''}</i>` : '')).join('');
+                return `<tr>
+                    <td class="ea-sticky ea-nowrap"><b>${segName(i)}</b><div>${segDates(i)}</div></td>
+                    <td>${n(sg.n)}</td>
+                    <td>${n(fmt(sg.meanRank, 1))}</td><td>${n(fmt(sg.medianRank, 1))}</td>
+                    <td class="ea-seg-bar-cell"><div class="ea-seg-bar">${bar}</div></td>
+                </tr>`;
+            }).join('');
+            const legend = LN.map((l, i) => `<span><i style="background:${layerColor(i, res.nLayers)}"></i>${l}</span>`).join('');
+            classPart = `
+                <section class="ea-sub">
+                    <h4 class="ea-sub-title">各段全班平均</h4>
+                    <p class="ea-seg-trend">全班平均名次：${mr.map((v) => n(v)).join('<span class="ea-arrow">→</span>')}<small>（越小越靠前）</small></p>
+                    <div class="ea-scroll"><table class="simple-table ea-table ea-seg-table">
+                        <thead><tr><th class="ea-sticky">段</th><th>人数</th><th>平均<br>名次</th><th>名次<br>中位数</th><th class="ea-seg-bar-cell">各层人数（按每人这一段的平均名次分层）</th></tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table></div>
+                    <div class="ea-layer-legend">${legend}</div>
+                </section>`;
+        }
+        // ② 段与段之间
+        const segRows = S.steps.map((s, i) => ({ s, top: `<b>${segName(i)}</b> ${segDates(i)}`, bottom: `<b>${segName(i + 1)}</b> ${segDates(i + 1)}` }));
+        const allRow = S.overall ? [{ s: S.overall, top: `<b>${segName(0)}</b> ${segDates(0)}`, bottom: `<b>${segName(S.n - 1)}</b> ${segDates(S.n - 1)}` }] : [];
+        const stepPart = `
+            <section class="ea-sub">
+                <h4 class="ea-sub-title">段与段之间</h4>
+                <p class="hint">每人每段取平均位置，再比相邻两段；列的含义和上面「每一步的变化」一样。${S.overall ? '最后一行是第一段直接比最后一段，看整段时间下来的变化。' : ''}</p>
+                ${stepTable(res, [{ title: allRow.length ? '相邻两段' : '', rows: segRows }, { title: '首段 → 末段', rows: allRow }])}
+            </section>`;
+        // ③ 每个人的长期走向
+        const C = S.count;
+        const pathOf = (x) => `<span class="ea-path">${x.ranks.join(' → ')}</span>`;
+        const chg = (x) => `<small class="${x.r > 0 ? 'ea-up' : x.r < 0 ? 'ea-down' : ''}">${esc(rText(x.r))}</small>`;
+        const list = (dir) => {
+            const xs = S.students.filter((x) => x.dir === dir);
+            if (dir === 'down') xs.reverse();
+            return xs.length ? `<ul class="ea-list">${xs.map((x) => `<li>${UI.studentLink(x.row.student)} ${pathOf(x)} ${chg(x)}</li>`).join('')}</ul>` : '<div class="ea-none">无</div>';
+        };
+        const dirLabel = { up: '持续进步', down: '持续退步', flat: '平稳', mixed: '有起伏' };
+        const dirTone = { up: 'good', down: 'bad', flat: 'calm', mixed: 'warn' };
+        const chips = ['up', 'down', 'mixed', 'flat'].map((d) => `<span class="ea-dir-chip ea-tone-${dirTone[d]}"><b>${dirLabel[d]}</b> ${n(C[d])} 人</span>`).join('');
+        const fullTable = `
+            <details class="ea-older ea-seg-all">
+                <summary>全部 ${S.students.length} 人各段平均名次</summary>
+                <div class="ea-scroll"><table class="simple-table ea-table">
+                    <thead><tr><th class="ea-sticky">姓名</th>${S.groups.map((_, i) => `<th>${segName(i)}</th>`).join('')}<th>首段 → 末段</th><th>走向</th></tr></thead>
+                    <tbody>${S.students.map((x) => `<tr>
+                        <td class="ea-sticky ea-nowrap">${UI.studentLink(x.row.student)}</td>
+                        ${x.ranks.map((v) => `<td>${n(v)}</td>`).join('')}
+                        <td>${chg(x)}</td>
+                        <td><span class="ea-type ea-tone-${dirTone[x.dir]}">${dirLabel[x.dir]}</span></td>
+                    </tr>`).join('')}</tbody>
+                </table></div>
+            </details>`;
+        const peoplePart = `
+            <section class="ea-sub">
+                <h4 class="ea-sub-title">每个人的长期走向</h4>
+                <p class="hint">看每人各段的平均名次：第一段到最后一段是进步、中间没有哪一段退步 = 持续进步；反过来 = 持续退步；每段都基本不变 = 平稳；其余 = 有起伏。数字是各段的平均名次。</p>
+                <div class="ea-dir-chips">${chips}</div>
+                <div class="ea-blocks">
+                    <div class="ea-block ea-tone-good"><div class="ea-block-title">持续进步<span class="ea-count">${C.up} 人</span></div>${list('up')}</div>
+                    <div class="ea-block ea-tone-bad"><div class="ea-block-title">持续退步<span class="ea-count">${C.down} 人</span></div>${list('down')}</div>
+                </div>
+                ${fullTable}
+            </section>`;
+        return `
+            <div class="card ea-seg-card">
+                <section class="ea-sub ea-sub-top">
+                    <h3 class="section-title ea-first">多段考试对比（长期平均变化）</h3>
+                    <p class="hint">把参与分析的 ${K} 次考试按时间分成几段，每段的考试次数一样${overlap ? '（分不均时，相邻两段共用中间的考试）' : ''}；每人每段取平均位置，看长时间里平均水平怎么变，不怕某一次偶然考好考坏。分 2 段就是上面的「前一半 → 后一半」。</p>
+                    <div class="ea-row">
+                        <label class="ea-layers">分为 <input type="number" min="2" max="${K}" step="1" inputmode="numeric" class="ea-num" data-cfg="segs" value="${S.n}"> 段</label>
+                        <span class="hint">每段 ${S.size} 次，可以填 2～${K}</span>
+                    </div>
+                    <div class="ea-segs">${segList}</div>
+                </section>
+                ${classPart}
+                ${stepPart}
+                ${peoplePart}
             </div>`;
     }
 
@@ -590,8 +734,46 @@
         window.addEventListener('keydown', escHandler);
     }
 
+    // ---------- 导出 PDF（1.57.5，Auson）：把当前页面的分析内容复制一份，换成 A4 打印版面，调浏览器打印另存为 PDF ----------
+    //   和导出报表一样走 ReportOutput.printHtml（不用 PDF 库，中文字体不用内嵌，文字是矢量的）；
+    //   去掉按钮、输入框换成文字、只留选中的考试；图、矩阵、名单块、表格的每一行都不在中间截断（见 examAnalysis.css 的 @media print）
+    function exportPdf(view, res) {
+        const clone = view.cloneNode(true);
+        const drop = '.ea-pdf, .ea-guide, .ea-cmp-row, [data-cmp-clear], .ea-sel, .ea-open, .ea-detail-row, .ea-chip:not(.on), .ea-toggle button:not(.active), .ea-total + .ea-warn';
+        clone.querySelectorAll(drop).forEach((el) => el.remove());
+        clone.querySelectorAll('input').forEach((inp) => {
+            const sp = document.createElement('span');
+            sp.className = 'ea-print-val';
+            sp.textContent = inp.value || inp.placeholder || '';
+            inp.replaceWith(sp);
+        });
+        clone.querySelectorAll('select').forEach((sel) => {
+            const sp = document.createElement('span');
+            sp.className = 'ea-print-val';
+            sp.textContent = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '';
+            sel.replaceWith(sp);
+        });
+        clone.querySelectorAll('details').forEach((d) => { d.open = true; });
+        clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+        clone.querySelectorAll('.ea-m-sel').forEach((el) => el.classList.remove('ea-m-sel'));
+        const K = res.exams.length;
+        const cls = AppState.getActiveClass();
+        const className = cls && cls.name ? cls.name : '';
+        const today = Utils.today ? Utils.today() : new Date().toISOString().slice(0, 10);
+        const range = K ? `${esc(res.exams[0].date || '')}${K > 1 ? ` ～ ${esc(res.exams[K - 1].date || '')}` : ''}` : '';
+        const head = `
+            <div class="ea-print-head">
+                <div class="ea-print-title">${esc(className)} 成绩分析</div>
+                <div class="ea-print-meta">${res.basisLabel} · ${K} 次考试${range ? `（${range}）` : ''} · 分 ${res.nLayers} 层 · 导出于 ${esc(today)}</div>
+            </div>`;
+        const base = `${className ? className + '_' : ''}成绩分析_${today}`.replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim();
+        ReportOutput.printHtml(`<div class="ea-print">${head}${clone.innerHTML}</div>`, base, [className, '成绩分析'].filter(Boolean).join(' · '));
+    }
+
     function bind(view, cfg, res) {
         const rerender = () => render(view);
+        const pdfBtn = view.querySelector('[data-ea-pdf]');
+        if (pdfBtn) pdfBtn.addEventListener('click', () => exportPdf(view, res));
         bindMatrixPick(view, res);
         view.querySelectorAll('[data-basis]').forEach((b) => b.addEventListener('click', () => {
             cfg.basis = b.dataset.basis;

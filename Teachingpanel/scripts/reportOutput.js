@@ -753,7 +753,7 @@
     }
 
     window.ReportOutput = {
-        markdown, html, print, xlsx, fileBase,
+        markdown, html, print, xlsx, fileBase, printHtml,
         multi: { markdown: multiMarkdown, html: multiHtml, xlsx: multiXlsx, print: (m) => printHtml(multiHtml(m), fileBase(m), [m.className, m.title].filter(Boolean).join(' · ')), weekTitle, weekRange },
         personal: { markdown: personalMarkdown, html: personalHtml, xlsx: personalXlsx, print: (p) => printHtml(personalHtml(p), fileBase(p), [p.className, p.title].filter(Boolean).join(' · ')) }
     };
