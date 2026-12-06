@@ -74,7 +74,7 @@
                 ${tableHtml(res)}
             `}
         `;
-        bind(view, cfg);
+        bind(view, cfg, res);
     }
 
     // ---------- 设置区 ----------
@@ -208,7 +208,11 @@
         const labels = pe.map((p) => [md(p.exam), p.exam.name.length > 8 ? p.exam.name.slice(0, 7) + '…' : p.exam.name]);
         const pctFmt = (v) => `${Math.round(v)}%`;
         const charts = [];
-        const add = (title, hint, html) => charts.push(`<div class="ea-chart"><div class="ea-chart-title">${title}</div><div class="hint">${hint}</div>${html}</div>`);
+        const wide = [];   // 五层人数、每一步的变化构成：放在下面一行，横向条，能拉长，数字都放得下（Auson，1.57.1）
+        const card = (title, hint, html) => `<div class="ea-chart"><div class="ea-chart-title">${title}</div><div class="hint">${hint}</div>${html}</div>`;
+        const add = (title, hint, html) => charts.push(card(title, hint, html));
+        const addWide = (title, hint, html) => wide.push(card(title, hint, html));
+        const rowLabel = (exam) => `<span class="ea-date">${md(exam)}</span><span class="ea-exam">${esc(exam.name)}</span>`;
         const isGrade = res.basis === 'grade';
         add(isGrade ? '全班在年级里的位置 · 平均得分率' : '平均得分率',
             isGrade ? '位置换成「超过年级百分之几」，越高越靠前。实线平均数、虚线中位数；灰线是平均得分率（试卷难易会影响它，位置不受影响）。' : '班级口径下名次总在中间，这里只看得分率。',
@@ -217,7 +221,7 @@
                 series: [
                     ...(isGrade ? [
                         { name: '位置·平均', color: 'var(--primary-color)', values: pe.map((p) => (p.pos.mean == null ? null : (1 - p.pos.mean) * 100)), format: (v) => `超过 ${Math.round(v)}%` },
-                        { name: '位置·中位数', color: '#7c3aed', dashed: true, values: pe.map((p) => (p.pos.median == null ? null : (1 - p.pos.median) * 100)), format: (v) => `超过 ${Math.round(v)}%` }
+                        { name: '位置·中位数', color: '#1f6fb5', dashed: true, values: pe.map((p) => (p.pos.median == null ? null : (1 - p.pos.median) * 100)), format: (v) => `超过 ${Math.round(v)}%` }
                     ] : []),
                     { name: '平均得分率', color: '#9ca3af', values: pe.map((p) => (p.score.meanRatio == null ? null : p.score.meanRatio * 100)) }
                 ],
@@ -231,8 +235,8 @@
                     yMin: 0, yMax: 100, invert: true, height: 230, yFormat: (v) => `前${Math.round(v)}%`
                 }));
         }
-        add('五层人数', '每次考试各层有几人（每次按自己的参考人数分层）。绿色多、红色少 = 全班整体靠前。',
-            SvgChart.stacked({ labels, height: 210, series: A().LAYER_NAMES.map((name, i) => ({ name, color: LAYER_COLORS[i], values: pe.map((p) => p.layers[i]) })) }));
+        addWide('五层人数', '每次考试各层有几人（每次按自己的参考人数分层），右边是总人数。绿色多、红色少 = 全班整体靠前。',
+            SvgChart.stackRows({ rows: pe.map((p) => ({ label: rowLabel(p.exam), title: `${md(p.exam)} ${p.exam.name}` })), series: A().LAYER_NAMES.map((name, i) => ({ name, color: LAYER_COLORS[i], values: pe.map((p) => p.layers[i]) })) }));
         add('离散程度（标准差）', `${isGrade ? '橙线：名次的标准差（按参考人数换成百分比）；' : ''}灰线：分数的标准差（按满分换成百分比）。线往上 = 全班拉开差距，往下 = 更集中。`,
             SvgChart.line({
                 labels: labels.map((l) => l[0]),
@@ -244,14 +248,14 @@
             }));
         if (K >= 2) {
             const st = res.stepSummary;
-            add('每一步的变化构成', '相邻两次之间，全班大幅 / 小幅进步、基本不变、小幅 / 大幅退步各几人（按占比画）。',
-                SvgChart.stacked({
-                    labels: st.map((s) => [`${stepIdx(s.from)}→${s.to + 1}`, md(res.exams[s.to])]),
-                    percent: true, height: 200,
+            addWide('每一步的变化构成', '相邻两次之间，全班大幅 / 小幅进步、基本不变、小幅 / 大幅退步各几人（按占比画，右边是两次都有名次的人数）。',
+                SvgChart.stackRows({
+                    rows: st.map((s) => ({ label: `<span class="ea-date">${md(res.exams[s.from])}→${md(res.exams[s.to])}</span><span class="ea-exam">${esc(res.exams[s.to].name)}</span>`, title: `${res.exams[s.from].name} → ${res.exams[s.to].name}` })),
+                    percent: true,
                     series: Object.keys(KIND_COLORS).map((k) => ({ name: A().KIND_LABELS[k], color: KIND_COLORS[k], values: st.map((s) => s.count[k]) }))
                 }));
         }
-        return `<div class="card"><h3 class="section-title ea-first">整体走势图</h3><div class="ea-charts">${charts.join('')}</div></div>`;
+        return `<div class="card"><h3 class="section-title ea-first">整体走势图</h3><div class="ea-charts">${charts.join('')}</div>${wide.length ? `<div class="ea-charts-wide">${wide.join('')}</div>` : ''}</div>`;
     }
 
     // ---------- 每次考试概况 ----------
@@ -289,10 +293,19 @@
     function stepsHtml(res) {
         const grade = res.basis === 'grade';
         const signed = (v) => (v > 0 ? `+${v}` : String(v));
+        // 参考人数变了 3% 以上时提示：名次不变，位置也会变（人数少了 = 同样名次算后退）
+        let sizeNote = false;
+        const sizeChange = (s) => {
+            const a = res.perExam[s.from].total;
+            const b = res.perExam[s.to].total;
+            if (!a || !b || Math.abs(b - a) / a < 0.03) return '';
+            sizeNote = true;
+            return `<br><small class="ea-size">参考人数 ${a}→${b}（${b > a ? '+' : '−'}${Math.round((Math.abs(b - a) / a) * 100)}%）</small>`;
+        };
         const rowHtml = (s, label) => {
             const c = s.count;
             return `<tr>
-                <td class="ea-sticky ea-exam-cell">${label}</td><td>${n(s.n)}</td>
+                <td class="ea-sticky ea-exam-cell">${label}${sizeChange(s)}</td><td>${n(s.n)}</td>
                 <td class="ea-up">${c.bigUp}</td><td class="ea-up-s">${c.smallUp}</td><td>${c.flat}</td><td class="ea-down-s">${c.smallDown}</td><td class="ea-down">${c.bigDown}</td>
                 <td>${s.n ? n(rText(s.medianR)) : na}</td>
                 <td>${s.sdR == null ? na : n(`${Math.round((Math.exp(s.sdR) - 1) * 100)}%`)}</td>
@@ -300,24 +313,24 @@
                 ${grade ? `<td class="ea-nowrap">${n(signed(s.sumSmall + s.sumBig))}<small>（小幅 ${signed(s.sumSmall)} / 大幅 ${signed(s.sumBig)}）</small></td>` : ''}
             </tr>`;
         };
+        const body = res.stepSummary.map((s) => rowHtml(s, `${exName(res.exams[s.from])}<span class="ea-arrow">→</span>${exName(res.exams[s.to])}`)).join('') +
+            (res.cumulative ? rowHtml(res.cumulative, '<b>累计：最早 → 最近</b>') : '');
         return `
             <div class="card">
                 <h3 class="section-title ea-first">每一步的变化（小幅变化怎么看）</h3>
                 <p class="hint">每行是相邻两次考试之间全班各档人数。大多数人落在小幅和基本不变是正常的；${res.cumulative ? '最后一行直接拿最早和最近比，小幅会累积成大幅。' : ''}「波动大小」= 这一步全班位置变化的标准差，越大说明这次名次变动越剧烈；「名次相关」越接近 1 = 排序越稳定${grade ? '；「名次合计」= 所有人前进（+）后退（−）名数的总和（按参考人数换算），拆成小幅和大幅各贡献多少' : ''}。</p>
                 <div class="ea-scroll"><table class="simple-table ea-table">
                     <thead><tr><th class="ea-sticky">两次考试</th><th>人数</th><th>大幅<br>进步</th><th>小幅<br>进步</th><th>基本<br>不变</th><th>小幅<br>退步</th><th>大幅<br>退步</th><th>全班<br>中位变化</th><th>波动<br>大小</th><th>名次<br>相关</th>${grade ? '<th>名次合计</th>' : ''}</tr></thead>
-                    <tbody>
-                        ${res.stepSummary.map((s) => rowHtml(s, `${exName(res.exams[s.from])}<span class="ea-arrow">→</span>${exName(res.exams[s.to])}`)).join('')}
-                        ${res.cumulative ? rowHtml(res.cumulative, '<b>累计：最早 → 最近</b>') : ''}
-                    </tbody>
+                    <tbody>${body}</tbody>
                 </table></div>
+                ${sizeNote ? `<p class="hint ea-size-hint">标了「参考人数」的那一步，两次人数差得比较多。这里按「名次 ÷ 人数」比：人数从 500 降到 450 时，名次不变也算后退约 10%（默认缺的人在各个名次段都有）。如果少的人主要是后面的学生（比如有一批学生没参加），两次填同一个人数更准。${res.perExam.some((p) => p.totalSrc === 'estimate') ? '标「估」的人数是按班里最大的年级名次估的，填上实际人数最准。' : ''}</p>` : ''}
             </div>`;
     }
 
     // ---------- 分层流动：矩阵只放人数，跨层的名单列在下面 ----------
     function transitionsHtml(res) {
         const LN = A().LAYER_NAMES;
-        const one = (t) => {
+        const one = (t, ti) => {
             const a = res.exams[t.from];
             const b = res.exams[t.to];
             const ups = [];
@@ -338,9 +351,10 @@
                             const k = cell.length;
                             const tone = i === j ? 'stay' : j < i ? 'up' : 'down';
                             const alpha = k ? 0.12 + 0.55 * (k / max) : 0;
-                            return `<td class="ea-m-${tone}" style="--a:${alpha.toFixed(2)}">${k ? n(k) : '<span class="ea-na">·</span>'}</td>`;
+                            return `<td class="ea-m-${tone}${k ? ' ea-m-pick' : ''}" style="--a:${alpha.toFixed(2)}" ${k ? `data-cell="${ti}-${i}-${j}" title="点一下：框出这 ${k} 人"` : ''}>${k ? n(k) : '<span class="ea-na">·</span>'}</td>`;
                         }).join('')}</tr>`).join('')}</tbody>
                     </table>
+                    <div class="ea-sel" data-sel hidden></div>
                     <div class="ea-moves">
                         <div><b class="ea-up">升层 ${ups.length} 人</b>${ups.length ? `<ul>${sortBy(ups).map(li).join('')}</ul>` : ''}</div>
                         <div><b class="ea-down">降层 ${downs.length} 人</b>${downs.length ? `<ul>${sortBy(downs).map(li).join('')}</ul>` : ''}</div>
@@ -350,7 +364,7 @@
         return `
             <div class="card">
                 <h3 class="section-title ea-first">分层流动</h3>
-                <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，颜色越深人数越多。${res.transitions.length > 1 ? '左边看长期（最早 → 最近），右边看最近一步。' : ''}</p>
+                <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，颜色越深人数越多。点有人数的格子，框出这几个人（按 Esc、点别处或点另一个格子取消）。${res.transitions.length > 1 ? '左边看长期（最早 → 最近），右边看最近一步。' : ''}</p>
                 <div class="ea-matrices">${res.transitions.map(one).join('')}</div>
             </div>`;
     }
@@ -370,7 +384,7 @@
                 <div class="ea-block ea-tone-${t.tone}" id="ea-type-${t.key}">
                     <div class="ea-block-title">${t.label}<span class="ea-count">${rows.length} 人</span></div>
                     <div class="hint">${t.desc}</div>
-                    <ul class="ea-list">${rows.map((r) => `<li>${UI.studentLink(r.student)} ${pathHtml(r, K)}${r.type.detail ? ` <span class="ea-extra">${esc(r.type.detail)}</span>` : ''}${r.tags.length ? ` ${r.tags.map((x) => `<span class="ea-tag">${esc(x)}</span>`).join('')}` : ''}</li>`).join('')}</ul>
+                    <ul class="ea-list">${rows.map((r) => `<li>${UI.studentLink(r.student)} ${pathHtml(r, K)}${r.type.detail ? ` <span class="ea-extra">${esc(r.type.detail)}</span>` : ''}</li>`).join('')}</ul>
                 </div>`;
         };
         return `
@@ -477,7 +491,7 @@
             `类型：<b class="ea-tone-${r.type.tone}">${r.type.label}</b>${r.type.detail ? `（${esc(r.type.detail)}）` : ''}。${r.type.desc}`,
             m.meanRank != null ? `名次平均 ${n(fmt(m.meanRank, 1))}、标准差 ${n(fmt(m.sdRank, 1))}、最好 ${n(m.best)}、最差 ${n(m.worst)}${K >= 3 && m.slopePct != null ? `；趋势线平均每次${m.slopePct >= 0 ? '前进' : '后退'} ${n(Math.abs(Math.round(m.slopePct)) + '%')}` : ''}${r.tau != null && K >= 4 ? `，方向一致程度 ${n(fmt(Math.abs(r.tau), 2))}` : ''}。` : '',
             m.taken ? `得分率平均 ${n(Math.round(m.meanRate * 100) + '%')}，比班级平均${m.meanRel >= 0 ? '高' : '低'} ${n(Math.abs(Math.round(m.meanRel * 100)))} 个点；${m.taken} 次里 ${n(m.aboveAvg)} 次在班均以上。` : '',
-            r.steps.length ? `每一步：${r.steps.map((s) => `${stepIdx(s.from)}→${s.to + 1} <span class="ea-n ${s.r > 0 ? 'ea-up' : s.r < 0 ? 'ea-down' : ''}">${rText(s.r)}</span>（${A().KIND_LABELS[s.kind]}）`).join('，')}` : '',
+            r.steps.length ? `每一步：${r.steps.map((s) => `${stepIdx(s.from)}→${stepIdx(s.to)} <span class="ea-n ${s.r > 0 ? 'ea-up' : s.r < 0 ? 'ea-down' : ''}">${rText(s.r)}</span>（${A().KIND_LABELS[s.kind]}）`).join('，')}` : '',
             r.tags.length ? `提醒：${r.tags.map((t) => `<span class="ea-tag">${esc(t)}</span>`).join('')}` : ''
         ].filter(Boolean);
         return `
@@ -487,8 +501,52 @@
             </div>`;
     }
 
-    function bind(view, cfg) {
+    // 分层流动：点格子 → 格子描边，矩阵下面列出这几人，并把这一块里他们的名字框住（同名字查找的框），先闪 5 下再一直框着；
+    // Esc、点格子以外的地方、点另一个格子取消（1.57.1，Auson 要求）
+    let escHandler = null;
+    function bindMatrixPick(view, res) {
+        const LN = A().LAYER_NAMES;
+        const clear = () => {
+            view.querySelectorAll('.ea-m-sel').forEach((td) => td.classList.remove('ea-m-sel'));
+            view.querySelectorAll('.ea-matrix-wrap .name-hit').forEach((el) => el.classList.remove('name-hit', 'flash-student'));
+            view.querySelectorAll('[data-sel]').forEach((d) => { d.hidden = true; d.innerHTML = ''; });
+        };
+        const pick = (td) => {
+            clear();
+            const [ti, i, j] = td.dataset.cell.split('-').map(Number);
+            const t = res.transitions[ti];
+            const cell = t && t.matrix[i] && t.matrix[i][j];
+            if (!cell || !cell.length) return;
+            const wrap = td.closest('.ea-matrix-wrap');
+            td.classList.add('ea-m-sel');
+            const sel = wrap.querySelector('[data-sel]');
+            const ids = new Set(cell.map((r) => r.student.id));
+            const tone = i === j ? '' : j < i ? 'ea-up' : 'ea-down';
+            sel.innerHTML = `<b class="${tone}">${LN[i]} → ${LN[j]}：${cell.length} 人</b> ${cell.slice().sort((x, y) => x.ranks[t.to] - y.ranks[t.to]).map((r) => `<span class="ea-sel-item">${UI.studentLink(r.student)} <span class="ea-n">${r.ranks[t.from]}→${r.ranks[t.to]}</span></span>`).join('')}`;
+            sel.hidden = false;
+            wrap.querySelectorAll('.student-link').forEach((el) => {
+                if (!ids.has(el.dataset.profileId)) return;
+                el.classList.add('name-hit');
+                void el.offsetWidth;
+                el.classList.add('flash-student');
+            });
+        };
+        view.querySelectorAll('[data-cell]').forEach((td) => td.addEventListener('click', (e) => { e.stopPropagation(); pick(td); }));
+        if (!view._eaPickBound) {   // view 每次重画都是同一个元素，只挂一次
+            view._eaPickBound = true;
+            view.addEventListener('click', (e) => {
+                if (!view.querySelector('.ea-m-sel') || e.target.closest('[data-cell]')) return;
+                clear();
+            });
+        }
+        if (escHandler) window.removeEventListener('keydown', escHandler);
+        escHandler = (e) => { if (e.key === 'Escape' && document.body.contains(view) && view.querySelector('.ea-m-sel')) clear(); };
+        window.addEventListener('keydown', escHandler);
+    }
+
+    function bind(view, cfg, res) {
         const rerender = () => render(view);
+        bindMatrixPick(view, res);
         view.querySelectorAll('[data-basis]').forEach((b) => b.addEventListener('click', () => {
             cfg.basis = b.dataset.basis;
             delete cfg.cuts;   // 两种口径的名次范围不同，自定义分层线不通用

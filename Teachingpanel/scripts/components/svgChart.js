@@ -192,5 +192,26 @@
         return `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${height}" class="chart-svg" role="img">${grid}${xLabelsHtml(labels, cx, height - pad.b + 16)}${shapes}</svg>${legend}</div>`;
     }
 
-    window.SvgChart = { line, bars, stacked, box };
+    // stackRows({rows:[{label(html), title}], series:[{name, color, values}], percent}) —— 横向堆叠条（1.57.1，HTML 不是 SVG）
+    //   每次考试一行，条子能拉长，字号不随图缩放；每段至少能放下数字（flex 按人数分，min-width 保底），悬停看人数和占比
+    function stackRows(opts) {
+        const { rows = [], series = [], percent = false } = opts;
+        if (!rows.length || !series.length) return '<div class="chart-empty">暂无数据</div>';
+        const totals = rows.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0));
+        const max = Math.max(1, ...totals);
+        const body = rows.map((row, i) => {
+            const segs = series.map((s) => {
+                const v = s.values[i] || 0;
+                if (!v) return '';
+                const share = totals[i] ? Math.round((v / totals[i]) * 100) : 0;
+                return `<span class="cr-seg" style="flex:${v} 1 0;background:${s.color}" title="${esc(row.title || '')} ${esc(s.name)}: ${v} 人（${share}%）">${v}</span>`;
+            }).join('');
+            const width = percent ? 100 : (totals[i] / max) * 100;
+            return `<div class="cr-row"><div class="cr-label">${row.label}</div><div class="cr-track"><div class="cr-bar" style="width:${width.toFixed(1)}%">${segs}</div></div><div class="cr-total">${totals[i]}</div></div>`;
+        }).join('');
+        const legend = `<div class="chart-legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+        return `<div class="chart-rows">${body}</div>${legend}`;
+    }
+
+    window.SvgChart = { line, bars, stacked, box, stackRows };
 })();

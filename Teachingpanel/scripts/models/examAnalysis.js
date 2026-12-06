@@ -206,6 +206,8 @@
             if (Number(c.size) > 0) return { n: Math.max(Number(c.size), maxSeen), src: 'input', maxSeen };
             return { n: maxSeen, src: 'estimate', maxSeen };
         });
+        // 没填人数时每次各自按最大年级名次估（1.57.1 核实过）：班里最后一名的位置比较稳定，人数真变了（如 500 → 450）估计值会跟着变；
+        // Auson 的三次数据估 480 / 483 / 427，第三次全班中位数、90% 分位都按同样比例前移，和年级少了人一致，所以不合并成一个估计值。
 
         // 分层线：默认每次按自己的参考人数 20% 一层；自定义的 4 条线以最近一次为准，其他考试按参考人数等比例换算
         let custom = null;

@@ -13,8 +13,8 @@
 .ea-inline-hint { margin: 0; }
 .ea-inline-hint .ea-num { width: 4.4rem; margin: 0 0.15rem; }
 
-/* 考试名：紫色、可换行、完整显示；日期灰色小字；数字深色等宽 —— 三者一眼分开（Auson 要求，1.57.0） */
-.ea-exam { color: #6d28d9; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+/* 考试名：湖蓝（1.57.1 Auson 从三种方案里选的；1.57.0 是紫色）、可换行、完整显示；日期灰色小字；数字深色等宽 —— 三者一眼分开 */
+.ea-exam { color: var(--ea-exam-c, #1f6fb5); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .ea-date { color: var(--text-secondary); font-size: 0.78em; margin-right: 0.3em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ea-n { font-variant-numeric: tabular-nums; font-weight: 700; color: #2b2420; }
 .ea-arrow { color: var(--text-secondary); margin: 0 0.3em; }
@@ -23,7 +23,7 @@
 
 .ea-exams { gap: 0.35rem; }
 .ea-chip { border: 1px dashed var(--border-color); background: #fff; color: var(--text-secondary); border-radius: 12px; padding: 0.2rem 0.6rem; font-size: 0.8rem; cursor: pointer; text-align: left; max-width: 100%; }
-.ea-chip.on { border-style: solid; border-color: #c4b5fd; background: #f5f3ff; }
+.ea-chip.on { border-style: solid; border-color: #9cc3e6; background: #eef5fc; }
 .ea-chip:not(.on) .ea-exam { color: var(--text-secondary); font-weight: normal; }
 .ea-chip.skip { opacity: 0.6; }
 .ea-chip small { margin-left: 0.2rem; }
@@ -48,6 +48,10 @@
 /* 图表：多张卡片网格 */
 .ea-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 1rem 1.2rem; }
 .ea-chart { min-width: 0; }
+/* 五层人数 / 每一步的变化构成：下面单独一行，宽屏两张并排、窄屏上下排（1.57.1） */
+.ea-charts-wide { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem 1.5rem; margin-top: 1.1rem; padding-top: 0.9rem; border-top: 1px dashed var(--border-color); }
+.ea-charts-wide .cr-label .ea-date { display: block; margin: 0; }
+.ea-charts-wide .cr-label .ea-exam { font-size: 0.78rem; }
 .ea-chart-title { font-weight: 700; font-size: 0.9rem; }
 .ea-chart .hint { margin: 0.15rem 0 0.2rem; font-size: 0.78rem; }
 .ea-chart .chart-wrap { margin: 0.2rem 0 0; }
@@ -68,6 +72,8 @@ thead .ea-sticky { z-index: 2; }
 .ea-total { width: 4.8rem; }
 .ea-total.ea-est { border-style: dashed; border-color: #f29a4a; background: #fffaf3; }
 .ea-warn { color: #c2410c; margin-left: 0.2rem; font-weight: 600; }
+.ea-size { color: #c2410c; font-weight: 600; white-space: nowrap; }
+.ea-size-hint { margin: 0.5rem 0 0; }
 
 /* 分层流动：5×5 只放人数（热力色），名单放下面两栏 */
 .ea-matrices { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.2rem; }
@@ -80,6 +86,11 @@ thead .ea-sticky { z-index: 2; }
 .ea-matrix td.ea-m-stay { background: rgba(156, 163, 175, var(--a)); }
 .ea-matrix td.ea-m-up { background: rgba(30, 142, 62, var(--a)); }
 .ea-matrix td.ea-m-down { background: rgba(217, 48, 37, var(--a)); }
+.ea-matrix td.ea-m-pick { cursor: pointer; }
+.ea-matrix td.ea-m-pick:hover { box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.18); }
+.ea-matrix td.ea-m-sel { box-shadow: inset 0 0 0 3px var(--primary-color); font-weight: 700; }
+.ea-sel { margin-top: 0.5rem; padding: 0.45rem 0.6rem; border: 1px solid var(--primary-color); border-radius: 8px; background: var(--primary-soft, #fff4ec); font-size: 0.83rem; line-height: 1.9; }
+.ea-sel-item { display: inline-block; margin-right: 0.7rem; white-space: nowrap; }
 .ea-moves { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.5rem; font-size: 0.82rem; }
 .ea-moves ul { margin: 0.25rem 0 0; padding-left: 1rem; line-height: 1.7; }
 .ea-moves small { color: var(--text-secondary); }
@@ -128,7 +139,7 @@ b.ea-tone-warn, .ea-type.ea-tone-warn { color: #b45309; }
 @media (max-width: 700px) {
     .ea-detail { grid-template-columns: 1fr; }
     .ea-detail-row td { position: sticky; left: 0; }
-    .ea-charts { grid-template-columns: 1fr; }
+    .ea-charts, .ea-charts-wide { grid-template-columns: 1fr; }
     .ea-moves { grid-template-columns: 1fr; }
     .ea-typebar { grid-template-columns: 6.2rem 1fr 1.8rem; }
 }
