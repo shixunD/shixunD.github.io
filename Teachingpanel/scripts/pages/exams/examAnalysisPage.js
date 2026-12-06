@@ -43,6 +43,14 @@
     const pctOf = (v) => (v == null ? na : `${Math.round(v * 100)}%`);
     const rText = (r) => A().rText(r);
     const stepIdx = (i) => `第${i + 1}次`;
+    // 一组考试：一次就写考试名，多次写「N 次平均（日期、日期）」
+    const groupName = (res, G) => (G.length === 1 ? exName(res.exams[G[0]]) : `<span class="ea-grp" title="${esc(G.map((i) => res.exams[i].name).join('、'))}">${G.length} 次平均<small>（${G.map((i) => esc(md(res.exams[i]))).join('、')}）</small></span>`);
+    // 对比的标题：相邻两次 / 前后两半 / 自定义两组
+    const cmpLabel = (res, t) => {
+        if (!Array.isArray(t.from)) return `${exName(res.exams[t.from])}<span class="ea-arrow">→</span>${exName(res.exams[t.to])}`;
+        const tag = t.group === 'halves' ? ['前一半', '后一半'] : ['前一组', '后一组'];
+        return `${t.group === 'custom' ? '<b class="ea-cmp-tag">自定义</b> ' : ''}<b>${tag[0]}</b> ${groupName(res, t.from)}<span class="ea-arrow">→</span><b>${tag[1]}</b> ${groupName(res, t.to)}`;
+    };
     // 学生的名次走势：5 次以内写数字；更多次画一条小折线（越上越靠前）
     function pathHtml(row, K) {
         if (K <= 5) return `<span class="ea-path">${row.ranks.map((v) => (v == null ? '—' : v)).join(' → ')}</span>`;
@@ -78,6 +86,7 @@
                 ${summaryHtml(res)}
                 ${chartsHtml(res)}
                 ${overviewHtml(res)}
+                ${K >= 2 ? compareHtml(res) : ''}
                 ${K >= 2 ? stepsHtml(res) : ''}
                 ${K >= 2 ? transitionsHtml(res) : ''}
                 ${K >= 2 ? typesHtml(res) : ''}
@@ -257,9 +266,9 @@
             }));
         if (K >= 2) {
             const st = res.stepSummary;
-            addWide('每一步的变化构成', '相邻两次之间，全班大幅 / 小幅进步、基本不变、小幅 / 大幅退步各几人（按占比画，右边是两次都有名次的人数）。',
+            addWide('每一步的变化构成', '相邻两次之间（「→半期考试」= 上一次到半期考试这一步），全班大幅 / 小幅进步、基本不变、小幅 / 大幅退步各几人（按占比画，右边是两次都有名次的人数）。',
                 SvgChart.stackRows({
-                    rows: st.map((s) => ({ label: `<span class="ea-date">${md(res.exams[s.from])}→${md(res.exams[s.to])}</span><span class="ea-exam">${esc(res.exams[s.to].name)}</span>`, title: `${res.exams[s.from].name} → ${res.exams[s.to].name}` })),
+                    rows: st.map((s) => ({ label: `<span class="ea-date">${md(res.exams[s.from])}→${md(res.exams[s.to])}</span><span class="ea-exam">→${esc(res.exams[s.to].name)}</span>`, title: `${res.exams[s.from].name} → ${res.exams[s.to].name}` })),
                     percent: true,
                     series: Object.keys(KIND_COLORS).map((k) => ({ name: A().KIND_LABELS[k], color: KIND_COLORS[k], values: st.map((s) => s.count[k]) }))
                 }));
@@ -298,6 +307,37 @@
             </div>`;
     }
 
+    // ---------- 两组考试对比（1.57.3，Auson）：点泡泡选前一组、后一组，前一组必须都早于后一组 ----------
+    function compareHtml(res) {
+        const C = res.compare;
+        const K = res.exams.length;
+        const maxA = C.a.length ? C.a[C.a.length - 1] : -1;
+        const minB = C.b.length ? C.b[0] : K;
+        const bubbles = (side) => res.exams.map((e, i) => {
+            const on = (side === 'a' ? C.a : C.b).includes(i);
+            const blocked = !on && (side === 'a' ? i >= minB : i <= maxA);
+            const tip = blocked ? (side === 'a' ? '前一组要早于后一组：先取消后一组里更早的考试' : '后一组要晚于前一组：先取消前一组里更晚的考试') : on ? '点一下：移出这一组' : '点一下：加进这一组';
+            return `<button type="button" class="ea-chip ea-cmp-chip ${on ? 'on' : ''}" data-cmp="${side}" data-cmp-id="${e.id}" ${blocked ? 'disabled' : ''} title="${tip}">${exName(e)}</button>`;
+        }).join('');
+        let status;
+        if (C.custom) {
+            const s = C.custom.summary;
+            const up = s.count.bigUp + s.count.smallUp;
+            const down = s.count.bigDown + s.count.smallDown;
+            status = `<b>前一组</b> ${groupName(res, C.a)}<span class="ea-arrow">→</span><b>后一组</b> ${groupName(res, C.b)}：${n(s.n)} 人，进步 ${n(up)} 人（大幅 ${s.count.bigUp}），退步 ${n(down)} 人（大幅 ${s.count.bigDown}），全班中位变化 ${n(rText(s.medianR))}。详细见下面「每一步的变化」最后一行和「分层流动」最后一张表。`;
+        } else if (C.a.length && !C.b.length) status = '再在「后一组」里选考试。';
+        else if (!C.a.length && C.b.length) status = '再在「前一组」里选考试。';
+        else status = '还没选。比如想看期中前后：前一组点期中之前的几次，后一组点期中之后的几次。';
+        return `
+            <div class="card">
+                <h3 class="section-title ea-first">两组考试对比</h3>
+                <p class="hint">最近一次可能有偶然波动，所以除了拿最早、上一次和最近一次比，还可以拿两组考试的平均来比：每人每组取平均位置（名次 ÷ 参考人数的平均），再看前后变化。${C.halves ? `已经自动算了「前一半 → 后一半」（${K} 次考试${K % 2 ? '，中间那次两边都算' : ''}）。` : ''}下面可以自己选两组，前一组的考试必须都在后一组之前；选了马上算，结果放在「每一步的变化」和「分层流动」里。</p>
+                <div class="ea-row ea-cmp-row"><span class="ea-label">前一组</span><div class="ea-chips">${bubbles('a')}</div></div>
+                <div class="ea-row ea-cmp-row"><span class="ea-label">后一组</span><div class="ea-chips">${bubbles('b')}</div></div>
+                <p class="ea-cmp-status">${status}${C.a.length || C.b.length ? ' <button type="button" class="btn-secondary btn-sm" data-cmp-clear>清空</button>' : ''}</p>
+            </div>`;
+    }
+
     // ---------- 每一步的变化 ----------
     function stepsHtml(res) {
         const grade = res.basis === 'grade';
@@ -314,11 +354,12 @@
             </tr>`;
         };
         const body = res.stepSummary.map((s) => rowHtml(s, `${exName(res.exams[s.from])}<span class="ea-arrow">→</span>${exName(res.exams[s.to])}`)).join('') +
-            (res.cumulative ? rowHtml(res.cumulative, '<b>累计：最早 → 最近</b>') : '');
+            (res.cumulative ? rowHtml(res.cumulative, '<b>累计：最早 → 最近</b>') : '') +
+            [res.compare.halves, res.compare.custom].filter(Boolean).map((g) => rowHtml(g.summary, cmpLabel(res, g.transition))).join('');
         return `
             <div class="card">
                 <h3 class="section-title ea-first">每一步的变化（小幅变化怎么看）</h3>
-                <p class="hint">每行是相邻两次考试之间全班各档人数。大多数人落在小幅和基本不变是正常的；${res.cumulative ? '最后一行直接拿最早和最近比，小幅会累积成大幅。' : ''}「波动大小」= 这一步全班位置变化的标准差，越大说明这次名次变动越剧烈；「名次相关」越接近 1 = 排序越稳定${grade ? '；「名次合计」= 所有人前进（+）后退（−）名数的总和（按参考人数换算），拆成小幅和大幅各贡献多少' : ''}。</p>
+                <p class="hint">每行是相邻两次考试之间全班各档人数。大多数人落在小幅和基本不变是正常的；${res.cumulative ? '「累计」行直接拿最早和最近比，小幅会累积成大幅。' : ''}${res.compare.halves || res.compare.custom ? '「前一半 → 后一半」「自定义」行比的是两组考试的平均位置，不怕某一次偶然考好考坏。' : ''}「波动大小」= 这一步全班位置变化的标准差，越大说明这次名次变动越剧烈；「名次相关」越接近 1 = 排序越稳定${grade ? '；「名次合计」= 所有人前进（+）后退（−）名数的总和（按参考人数换算），拆成小幅和大幅各贡献多少' : ''}。</p>
                 <div class="ea-scroll"><table class="simple-table ea-table">
                     <thead><tr><th class="ea-sticky">两次考试</th><th>人数</th><th>大幅<br>进步</th><th>小幅<br>进步</th><th>基本<br>不变</th><th>小幅<br>退步</th><th>大幅<br>退步</th><th>全班<br>中位变化</th><th>波动<br>大小</th><th>名次<br>相关</th>${grade ? '<th>名次合计</th>' : ''}</tr></thead>
                     <tbody>${body}</tbody>
@@ -330,8 +371,6 @@
     function transitionsHtml(res) {
         const LN = res.layerNames;
         const one = (t, ti) => {
-            const a = res.exams[t.from];
-            const b = res.exams[t.to];
             const ups = [];
             const downs = [];
             t.matrix.forEach((row, i) => row.forEach((cell, j) => cell.forEach((r) => {
@@ -339,10 +378,11 @@
                 if (j < i) ups.push(item); else if (j > i) downs.push(item);
             })));
             const sortBy = (arr) => arr.sort((x, y) => Math.abs(y.j - y.i) - Math.abs(x.j - x.i) || x.j - y.j);
-            const li = (x) => `<li>${UI.studentLink(x.r.student)} <span class="ea-n">${x.r.ranks[t.from]}→${x.r.ranks[t.to]}</span> <small>${LN[x.i]}→${LN[x.j]}</small></li>`;
+            const avgTag = Array.isArray(t.from) ? '<small>平均</small> ' : '';
+            const li = (x) => `<li>${UI.studentLink(x.r.student)} ${avgTag}<span class="ea-n">${t.ra[x.r.student.id]}→${t.rb[x.r.student.id]}</span> <small>${LN[x.i]}→${LN[x.j]}</small></li>`;
             return `
                 <div class="ea-matrix-wrap">
-                    <div class="ea-matrix-title">${exName(a)}<span class="ea-arrow">→</span>${exName(b)}</div>
+                    <div class="ea-matrix-title">${cmpLabel(res, t)}</div>
                     <table class="simple-table ea-matrix">
                         <thead><tr><th class="ea-corner">之前 \\ 之后</th>${LN.map((l, j) => `<th style="color:${layerColor(j, res.nLayers)}">${l}</th>`).join('')}</tr></thead>
                         <tbody>${t.matrix.map((row, i) => `<tr><th style="color:${layerColor(i, res.nLayers)}">${LN[i]}</th>${row.map((cell, j) => {
@@ -364,7 +404,7 @@
         return `
             <div class="card">
                 <h3 class="section-title ea-first">分层流动</h3>
-                <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，跨的层数越多颜色越深（比如第3层→第1层和第4层→第2层一样深，第5层→第1层最深），格子里的数字是人数。点有人数的格子，框出这几个人（按 Esc、点页面上别的地方或点另一个格子取消）。${res.transitions.length > 1 ? '左边看长期（最早 → 最近），右边看最近一步。' : ''}</p>
+                <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，跨的层数越多颜色越深（比如第3层→第1层和第4层→第2层一样深，第5层→第1层最深），格子里的数字是人数。点有人数的格子，框出这几个人（按 Esc、点页面上别的地方或点另一个格子取消）。${res.exams.length >= 3 ? '依次是：最早 → 最近（长期）、上一次 → 最近（最近一步）' : ''}${res.compare.halves ? '、前一半平均 → 后一半平均（两组各取平均位置，按平均名次分层，不怕某一次偶然波动）' : ''}${res.compare.custom ? '、自定义两组' : ''}${res.exams.length >= 3 ? '。' : ''}</p>
                 <div class="ea-matrices">${res.transitions.map(one).join('')}</div>
             </div>`;
     }
@@ -523,7 +563,8 @@
             const sel = wrap.querySelector('[data-sel]');
             const ids = new Set(cell.map((r) => r.student.id));
             const tone = i === j ? '' : j < i ? 'ea-up' : 'ea-down';
-            sel.innerHTML = `<b class="${tone}">${LN[i]} → ${LN[j]}：${cell.length} 人</b> ${cell.slice().sort((x, y) => x.ranks[t.to] - y.ranks[t.to]).map((r) => `<span class="ea-sel-item">${UI.studentLink(r.student)} <span class="ea-n">${r.ranks[t.from]}→${r.ranks[t.to]}</span></span>`).join('')}`;
+            const avgTag = Array.isArray(t.from) ? '<small>平均</small> ' : '';
+            sel.innerHTML = `<b class="${tone}">${LN[i]} → ${LN[j]}：${cell.length} 人</b> ${cell.slice().sort((x, y) => t.rb[x.student.id] - t.rb[y.student.id]).map((r) => `<span class="ea-sel-item">${UI.studentLink(r.student)} ${avgTag}<span class="ea-n">${t.ra[r.student.id]}→${t.rb[r.student.id]}</span></span>`).join('')}`;
             sel.hidden = false;
             wrap.querySelectorAll('.student-link').forEach((el) => {
                 if (!ids.has(el.dataset.profileId)) return;
@@ -571,6 +612,15 @@
             if (v > 0) cfg[inp.dataset.cfg] = Math.round(v); else delete cfg[inp.dataset.cfg];
             saveCfg(cfg); rerender();
         }));
+        view.querySelectorAll('[data-cmp]').forEach((b) => b.addEventListener('click', () => {
+            const key = b.dataset.cmp === 'a' ? 'cmpA' : 'cmpB';
+            const cur = new Set((cfg[key] || []).filter((id) => res.exams.some((e) => e.id === id)));
+            if (cur.has(b.dataset.cmpId)) cur.delete(b.dataset.cmpId); else cur.add(b.dataset.cmpId);
+            if (cur.size) cfg[key] = Array.from(cur); else delete cfg[key];
+            saveCfg(cfg); rerender();
+        }));
+        const cmpClear = view.querySelector('[data-cmp-clear]');
+        if (cmpClear) cmpClear.addEventListener('click', () => { delete cfg.cmpA; delete cfg.cmpB; saveCfg(cfg); rerender(); });
         const layersInp = view.querySelector('[data-layers]');
         if (layersInp) layersInp.addEventListener('change', () => {
             const v = Math.round(Number(layersInp.value));

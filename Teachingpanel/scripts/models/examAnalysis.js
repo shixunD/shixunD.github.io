@@ -189,7 +189,7 @@
     }
 
     // 主入口
-    // cfg: { basis: 'grade'|'class', off: [examId], size: 没填年级参考人数的考试用的人数, layers: 分几层（2～10，默认 5）, recent: 只看最近几次 }
+    // cfg: { basis: 'grade'|'class', off: [examId], size: 没填年级参考人数的考试用的人数, layers: 分几层（2～10，默认 5）, recent: 只看最近几次, cmpA / cmpB: 自定义两组的考试 id }
     function analyze(cfg) {
         const c = cfg || {};
         const off = new Set(c.off || []);
@@ -328,6 +328,59 @@
             if (K >= 3) transitions.push(transition(rows, K - 2, K - 1, nL));
         }
 
+        // 两组考试的平均对比（1.57.3，Auson）：最近一次可能有波动，所以再看
+        //   ① 前一半考试的平均 → 后一半的平均（奇数次时中间那次两边都算），3 次及以上才有；
+        //   ② 自定义两组（cfg.cmpA / cmpB = 考试 id），前一组的最后一次必须早于后一组的第一次。
+        // 每人每组取「位置」的平均（名次 ÷ 参考人数），显示时用平均名次；分层按这组的平均参考人数分。
+        const groupCompare = (A, B, kind) => {
+            const meanTotal = (G) => mean(G.map((i) => totals[i].n));
+            const tA = meanTotal(A);
+            const tB = meanTotal(B);
+            const cutsA = defaultCuts(tA, basis, nL);
+            const cutsB = defaultCuts(tB, basis, nL);
+            const avg = (r, G) => {
+                const ps = G.map((i) => r.pos[i]).filter((v) => v != null);
+                const rk = G.map((i) => r.ranks[i]).filter((v) => v != null);
+                return ps.length ? { p: mean(ps), rank: mean(rk), n: ps.length } : null;
+            };
+            const m = Array.from({ length: nL }, () => Array.from({ length: nL }, () => []));
+            const ra = {};
+            const rb = {};
+            const steps = [];
+            const pa = [];
+            const pb = [];
+            rows.forEach((r) => {
+                const a = avg(r, A);
+                const b = avg(r, B);
+                if (!a || !b) return;
+                ra[r.student.id] = Math.round(a.rank);
+                rb[r.student.id] = Math.round(b.rank);
+                m[layerOf(Math.max(1, Math.round(a.p * tA)), cutsA)][layerOf(Math.max(1, Math.round(b.p * tB)), cutsB)].push(r);
+                steps.push(classifyStep(a.p, b.p, basis, tB));
+                pa.push(a.p);
+                pb.push(b.p);
+            });
+            const summary = summarizeSteps(A, B, steps);
+            summary.rho = spearman(pa, pb);
+            summary.group = kind;
+            return { summary, transition: { from: A, to: B, matrix: m, ra, rb, group: kind } };
+        };
+        let halves = null;
+        if (K >= 3) {
+            const mid = Math.floor(K / 2);
+            const A = Array.from({ length: K % 2 ? mid + 1 : mid }, (_, i) => i);
+            const B = Array.from({ length: K - mid }, (_, i) => mid + i);
+            halves = groupCompare(A, B, 'halves');
+        }
+        // 自定义两组：只认当前参与分析的考试；前一组整体早于后一组才算有效
+        const idxOf = (ids) => (Array.isArray(ids) ? ids : []).map((id) => ex.findIndex((x) => x.exam.id === id)).filter((i) => i >= 0).sort((x, y) => x - y);
+        const cmpA = idxOf(c.cmpA);
+        const cmpB = idxOf(c.cmpB);
+        const cmpValid = cmpA.length > 0 && cmpB.length > 0 && cmpA[cmpA.length - 1] < cmpB[0];
+        const custom = cmpValid ? groupCompare(cmpA, cmpB, 'custom') : null;
+        const compare = { a: cmpA, b: cmpB, valid: cmpValid, halves, custom };
+        [halves, custom].forEach((g) => { if (g) transitions.push(g.transition); });
+
         // 临界生：最近一次离任一分层线很近
         const boundary = [];
         if (K >= 1) {
@@ -402,6 +455,7 @@
             rows,
             stepSummary,
             cumulative,
+            compare,
             transitions,
             byType,
             lists: { bigEvents, boundary, missing, mismatch },
@@ -570,7 +624,10 @@
             if (s1 == null || s2 == null) return;
             m[s1][s2].push(r);
         });
-        return { from: a, to: b, matrix: m };
+        const ra = {};
+        const rb = {};
+        rows.forEach((r) => { ra[r.student.id] = r.ranks[a]; rb[r.student.id] = r.ranks[b]; });
+        return { from: a, to: b, matrix: m, ra, rb };
     }
 
     function deltaText(d) {
