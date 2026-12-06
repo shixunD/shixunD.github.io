@@ -42,6 +42,8 @@
     const fmt = (v, d) => (v == null || Number.isNaN(v) ? na : Utils.formatNumber(v, d == null ? 1 : d));
     const pctOf = (v) => (v == null ? na : `${Math.round(v * 100)}%`);
     const rText = (r) => A().rText(r);
+    // 名次占参考人数的比例，灰色小字跟在名次后面（1.57.7，Auson）
+    const ofTotal = (rank, total) => (rank == null || !total ? '' : `<small class="ea-of">${Math.round((rank / total) * 100)}%</small>`);
     const stepIdx = (i) => `第${i + 1}次`;
     // 比较的两头（1.57.6，Auson）：箭头、标签、日期、考试名各占一栏，上下两行各自左对齐，箭头在第二行最前面
     //   一组考试：一次 = 日期 + 考试名；多次 = 日期（连续且超过 3 次写「首～末」）+「N 次平均」
@@ -241,6 +243,12 @@
         const wide = [];   // 各层人数、每一步的变化构成：放在下面一行，横向条，能拉长，数字都放得下（Auson，1.57.1）
         const card = (title, hint, html) => `<div class="ea-chart"><div class="ea-chart-title">${title}</div><div class="hint">${hint}</div>${html}</div>`;
         const add = (title, hint, html) => charts.push(card(title, hint, html));
+        // 图下面的数字表：每次考试一列，每条线一行（1.57.7，Auson：不能只靠看长短）
+        const dates = pe.map((p) => md(p.exam));
+        const numTable = (rows) => `<div class="ea-scroll ea-chart-nums-wrap"><table class="ea-chart-nums">
+            <thead><tr><th></th>${dates.map((d) => `<th>${d}</th>`).join('')}</tr></thead>
+            <tbody>${rows.map((r) => `<tr><th><i class="ea-key${r.dashed ? ' ea-key-dash' : ''}" style="${r.color ? `border-color:${r.color}` : 'border-color:transparent'}"></i>${r.name}</th>${r.values.map((v) => `<td>${v == null ? '—' : `${Math.round(v)}%`}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table></div>`;
         const addWide = (title, hint, html) => wide.push(card(title, hint, html));
         const rowLabel = (exam) => `<span class="ea-date">${md(exam)}</span><span class="ea-exam">${esc(exam.name)}</span>`;
         const isGrade = res.basis === 'grade';
@@ -256,14 +264,26 @@
                     { name: '平均得分率', color: '#9ca3af', values: pe.map((p) => (p.score.meanRatio == null ? null : p.score.meanRatio * 100)) }
                 ],
                 yMin: 0, yMax: 100, height: 210, yFormat: pctFmt
-            }));
+            }) + numTable([
+                ...(isGrade ? [
+                    { name: '超过·平均', color: 'var(--primary-color)', values: pe.map((p) => (p.pos.mean == null ? null : (1 - p.pos.mean) * 100)) },
+                    { name: '超过·中位', color: '#1f6fb5', dashed: true, values: pe.map((p) => (p.pos.median == null ? null : (1 - p.pos.median) * 100)) }
+                ] : []),
+                { name: '得分率', color: '#9ca3af', values: pe.map((p) => (p.score.meanRatio == null ? null : p.score.meanRatio * 100)) }
+            ]));
         if (isGrade) {
             add('名次分布（箱线图）', '每次考试全班的位置分布，上面 = 靠前。盒子越长 = 中间一半人越分散；盒子整体往上 = 全班往前。',
                 SvgChart.box({
                     labels,
                     boxes: pe.map((p) => (p.pos.min == null ? null : { min: p.pos.min * 100, q1: p.pos.q1 * 100, median: p.pos.median * 100, q3: p.pos.q3 * 100, max: p.pos.max * 100, mean: p.pos.mean * 100 })),
                     yMin: 0, yMax: 100, invert: true, height: 230, yFormat: (v) => `前${Math.round(v)}%`
-                }));
+                }) + numTable([
+                    { name: '最好', values: pe.map((p) => (p.pos.min == null ? null : p.pos.min * 100)) },
+                    { name: '前¼处', values: pe.map((p) => (p.pos.q1 == null ? null : p.pos.q1 * 100)) },
+                    { name: '中位数', values: pe.map((p) => (p.pos.median == null ? null : p.pos.median * 100)) },
+                    { name: '后¼处', values: pe.map((p) => (p.pos.q3 == null ? null : p.pos.q3 * 100)) },
+                    { name: '最差', values: pe.map((p) => (p.pos.max == null ? null : p.pos.max * 100)) }
+                ]) + '<div class="ea-chart-nums-note">数字是「在年级前百分之几」，越小越靠前。</div>');
         }
         addWide('各层人数', '每次考试各层有几人（每次按自己的参考人数分层），右边是总人数。绿色多、红色少 = 全班整体靠前。',
             SvgChart.stackRows({ rows: pe.map((p) => ({ label: rowLabel(p.exam), title: `${md(p.exam)} ${p.exam.name}` })), series: res.layerNames.map((name, i) => ({ name, color: layerColor(i, res.nLayers), values: pe.map((p) => p.layers[i]) })) }));
@@ -275,7 +295,10 @@
                     { name: '分数标准差', color: '#6b7280', dashed: true, values: pe.map((p) => (p.score.sd == null || !p.score.full ? null : (p.score.sd / p.score.full) * 100)) }
                 ],
                 yMin: 0, height: 190, yFormat: pctFmt
-            }));
+            }) + numTable([
+                ...(isGrade ? [{ name: '名次', color: 'var(--primary-color)', values: pe.map((p) => (p.pos.sd == null ? null : p.pos.sd * 100)) }] : []),
+                { name: '分数', color: '#6b7280', dashed: true, values: pe.map((p) => (p.score.sd == null || !p.score.full ? null : (p.score.sd / p.score.full) * 100)) }
+            ]));
         if (K >= 2) {
             const st = res.stepSummary;
             addWide('每一步的变化构成', '相邻两次之间（「→半期考试」= 上一次到半期考试这一步），全班大幅 / 小幅进步、基本不变、小幅 / 大幅退步各几人（按占比画，右边是两次都有名次的人数）。',
@@ -308,7 +331,7 @@
                     <tbody>${pe.map((p) => `<tr>
                         <td class="ea-sticky ea-exam-cell">${exName(p.exam)}</td>
                         ${grade ? `<td class="ea-nowrap"><input type="number" min="1" class="ea-num ea-total ${p.totalSrc === 'estimate' ? 'ea-est' : ''}" data-total="${p.exam.id}" value="${p.exam.gradeTotal || ''}" placeholder="${p.total}" title="年级参考总人数${esc(srcText[p.totalSrc] || '')}">${p.totalSrc === 'estimate' ? '<small class="ea-warn">估</small>' : ''}</td>` : `<td>${n(p.total)}</td>`}
-                        <td>${n(fmt(p.rank.mean, 1))}</td><td>${n(fmt(p.rank.median, 1))}</td><td>${n(fmt(p.rank.sd, 1))}</td>
+                        <td class="ea-nowrap">${n(fmt(p.rank.mean, 1))}${ofTotal(p.rank.mean, p.total)}</td><td class="ea-nowrap">${n(fmt(p.rank.median, 1))}${ofTotal(p.rank.median, p.total)}</td><td>${n(fmt(p.rank.sd, 1))}</td>
                         <td>${p.rank.q1 == null ? na : n(`${Math.round(p.rank.q1)}～${Math.round(p.rank.q3)}`)}</td>
                         <td>${p.rank.min == null ? na : n(`${p.rank.min}～${p.rank.max}`)}</td>
                         <td class="ea-nowrap">${n(fmt(p.score.mean, 1))}<small>/${p.score.full}</small> <small>${pctOf(p.score.meanRatio)}</small></td>
@@ -372,7 +395,7 @@
             const s = x.s;
             const c = s.count;
             const tot = s.n || 1;
-            const mix = Object.keys(KIND_COLORS).map((k) => (c[k] ? `<i style="width:${(c[k] / tot) * 100}%;background:${KIND_COLORS[k]}"></i>` : '')).join('');
+            const mix = Object.keys(KIND_COLORS).map((k) => (c[k] ? `<i class="ea-mix-${k}" style="flex:${c[k]} 1 0;background:${KIND_COLORS[k]}" title="${A().KIND_LABELS[k]} ${c[k]} 人（${Math.round((c[k] / tot) * 100)}%）">${c[k]}</i>` : '')).join('');
             return `<tr>
                 <td class="ea-sticky ea-step-cell">${x.label}<div class="ea-mix">${mix}</div></td>
                 <td>${n(s.n)}</td>
@@ -395,7 +418,7 @@
     function stepLegend(res) {
         const grade = res.basis === 'grade';
         return `<ul class="ea-legend-list">
-            <li>大多数人落在小幅和基本不变是正常的；名字下面的色条是这一行各档人数的占比（绿 = 进步，灰 = 基本不变，红 = 退步）。</li>
+            <li>大多数人落在小幅和基本不变是正常的；考试名下面的色条是这一行各档人数（从左到右：大幅进步、小幅进步、基本不变、小幅退步、大幅退步，数字是人数）。</li>
             <li><b>全班中位变化</b>：全班位置变化的中位数，↑ = 整体往前。</li>
             <li><b>波动大小</b>：全班位置变化的标准差，越大说明这次名次变动越剧烈。</li>
             <li><b>名次相关</b>：前后排序的相关系数，越接近 1 排序越稳定。</li>
@@ -482,7 +505,7 @@
                 return `<tr>
                     <td class="ea-sticky ea-nowrap"><b>${segName(i)}</b><div>${segDates(i)}</div></td>
                     <td>${n(sg.n)}</td>
-                    <td>${n(fmt(sg.meanRank, 1))}</td><td>${n(fmt(sg.medianRank, 1))}</td>
+                    <td class="ea-nowrap">${n(fmt(sg.meanRank, 1))}${ofTotal(sg.meanRank, sg.total)}</td><td class="ea-nowrap">${n(fmt(sg.medianRank, 1))}${ofTotal(sg.medianRank, sg.total)}</td>
                     <td class="ea-seg-bar-cell"><div class="ea-seg-bar">${bar}</div></td>
                 </tr>`;
             }).join('');
