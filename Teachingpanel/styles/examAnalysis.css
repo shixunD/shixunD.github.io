@@ -106,7 +106,14 @@ thead .ea-sticky { z-index: 2; }
 .ea-moves small { color: var(--text-secondary); }
 
 /* 学生类型 */
-.ea-typebars { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.25rem 1.2rem; margin: 0.3rem 0 0.9rem; }
+/* 学生类型按颜色分组（1.57.4）：每组单独占行，一行 3 个，组名在最左 */
+.ea-typebars { display: grid; grid-template-columns: 3.4rem repeat(3, minmax(0, 1fr)); gap: 0.25rem 1.2rem; margin: 0.2rem 0; padding-bottom: 0.35rem; border-bottom: 1px dashed var(--border-color); }
+.ea-typebars-wrap { margin-bottom: 0.9rem; }
+.ea-typebars .ea-typebar:nth-of-type(3n + 1) { grid-column: 2; }
+.ea-group-name { grid-column: 1; font-size: 0.8rem; font-weight: 700; color: var(--tc); padding-top: 0.15rem; }
+.ea-zero { opacity: 0.45; }
+.ea-group-title { margin: 0.9rem 0 0.4rem; font-size: 0.86rem; font-weight: 700; color: var(--tc, var(--text-secondary)); }
+.ea-blocks.ea-blocks3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ea-typebar { display: grid; grid-template-columns: 6.8rem 1fr 2rem; align-items: center; gap: 0.4rem; font-size: 0.83rem; color: var(--text-primary); text-decoration: none; padding: 0.1rem 0; }
 .ea-typebar-bar { height: 10px; background: #f3ece6; border-radius: 5px; overflow: hidden; }
 .ea-typebar-bar i { display: block; height: 100%; background: var(--tc, #9ca3af); border-radius: 5px; }
@@ -152,4 +159,7 @@ b.ea-tone-warn, .ea-type.ea-tone-warn { color: #b45309; }
     .ea-charts, .ea-charts-wide { grid-template-columns: 1fr; }
     .ea-moves { grid-template-columns: 1fr; }
     .ea-typebar { grid-template-columns: 6.2rem 1fr 1.8rem; }
+    .ea-typebars { grid-template-columns: 1fr; }
+    .ea-typebars .ea-typebar:nth-of-type(3n + 1) { grid-column: auto; }
+    .ea-blocks.ea-blocks3 { grid-template-columns: 1fr; }
 }

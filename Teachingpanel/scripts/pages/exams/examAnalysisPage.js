@@ -3,7 +3,7 @@
 // 计算在 scripts/models/examAnalysis.js（只读）；分析设置（口径、分层线、不参与的考试、只看最近几次）按班级记在
 // localStorage teachingPanel.examAnalysis.<班级id>（这台电脑上的查看偏好，不进 state / .db）。
 // 唯一会改数据的地方：概况表里的「年级参考人数」输入框，写进考试的 gradeTotal（ExamModel.update）。
-// 版面：设置 → 怎么看 → 总结 → 整体走势图（多张） → 每次考试概况 → 每一步的变化 → 分层流动 → 学生类型 → 其他关注 → 全体学生一览（可展开个人小卡片）
+// 版面：设置 → 怎么看 → 总结 → 整体走势图（多张） → 每次考试概况 → 每一步的变化 → 分层流动 → 学生类型（含另外留意）→ 全体学生一览（可展开个人小卡片）
 
 (function () {
     'use strict';
@@ -90,7 +90,6 @@
                 ${K >= 2 ? stepsHtml(res) : ''}
                 ${K >= 2 ? transitionsHtml(res) : ''}
                 ${K >= 2 ? typesHtml(res) : ''}
-                ${otherHtml(res)}
                 ${tableHtml(res)}
             `}
         `;
@@ -410,56 +409,60 @@
     }
 
     // ---------- 学生类型 ----------
+    // 学生类型按颜色分组，每组单独占行（一行最多 3 块，不混颜色）；绿 / 红两组按同样的顺序对应：
+    // 第 1 个都是小步累积、第 2 个持续、第 3 个台阶、第 4 个波动中、第 5 个最近突然（1.57.4，Auson）
+    const TYPE_GROUPS = [
+        { tone: 'good', name: '进步', keys: ['creepUp', 'trendUp', 'shiftUp', 'swingUp', 'recentUp'], two: ['bigUp', 'smallUp'] },
+        { tone: 'bad', name: '退步', keys: ['creepDown', 'trendDown', 'shiftDown', 'swingDown', 'recentDown'], two: ['bigDown', 'smallDown'] },
+        { tone: 'warn', name: '看情况', keys: ['spikeLow', 'spikeHigh', 'volatile'], two: [] },
+        { tone: 'calm', name: '平稳', keys: ['stable', 'drift'], two: ['flat'] }
+    ];
     function typesHtml(res) {
         const K = res.exams.length;
-        const types = A().TYPES.filter((t) => res.byType[t.key].length);
+        const TM = A().TYPE_MAP;
         const total = res.rows.length || 1;
-        const bars = `<div class="ea-typebars">${types.map((t) => {
+        const groups = TYPE_GROUPS.map((g) => {
+            const keys = (K === 2 ? g.two : g.keys).slice();
+            if (g.tone === 'calm' && res.byType.none && res.byType.none.length) keys.push('none');
+            return { g, types: keys.map((k) => TM[k]) };
+        }).filter((x) => x.types.length);
+        const bar = (t) => {
             const c = res.byType[t.key].length;
-            return `<a class="ea-typebar ea-tone-${t.tone}" href="#ea-type-${t.key}" data-jump-type="${t.key}"><span class="ea-typebar-name">${t.label}</span><span class="ea-typebar-bar"><i style="width:${Math.max(3, (c / total) * 100)}%"></i></span><span class="ea-n">${c}</span></a>`;
-        }).join('')}</div>`;
+            return `<a class="ea-typebar ea-tone-${t.tone}${c ? '' : ' ea-zero'}" href="#ea-type-${t.key}" data-jump-type="${t.key}"><span class="ea-typebar-name">${t.label}</span><span class="ea-typebar-bar"><i style="width:${c ? Math.max(3, (c / total) * 100) : 0}%"></i></span><span class="ea-n">${c}</span></a>`;
+        };
         const block = (t) => {
             const rows = res.byType[t.key];
             return `
-                <div class="ea-block ea-tone-${t.tone}" id="ea-type-${t.key}">
+                <div class="ea-block ea-tone-${t.tone}${rows.length ? '' : ' ea-zero'}" id="ea-type-${t.key}">
                     <div class="ea-block-title">${t.label}<span class="ea-count">${rows.length} 人</span></div>
                     <div class="hint">${t.desc}</div>
-                    <ul class="ea-list">${rows.map((r) => `<li>${UI.studentLink(r.student)} ${pathHtml(r, K)}${r.type.detail ? ` <span class="ea-extra">${esc(r.type.detail)}</span>` : ''}</li>`).join('')}</ul>
+                    ${rows.length ? `<ul class="ea-list">${rows.map((r) => `<li>${UI.studentLink(r.student)} ${pathHtml(r, K)}${r.type.detail ? ` <span class="ea-extra">${esc(r.type.detail)}</span>` : ''}</li>`).join('')}</ul>` : '<div class="ea-none">无</div>'}
                 </div>`;
         };
+        const bars = groups.map((x) => `<div class="ea-typebars ea-tone-${x.g.tone}"><span class="ea-group-name">${x.g.name}</span>${x.types.map(bar).join('')}</div>`).join('');
+        const blocks = groups.map((x) => `<div class="ea-group-title ea-tone-${x.g.tone}">${x.g.name}</div><div class="ea-blocks ea-blocks3">${x.types.map(block).join('')}</div>`).join('');
         return `
             <div class="card">
                 <h3 class="section-title ea-first">学生类型</h3>
-                <p class="hint">每个学生都归到一个类型（判断顺序见上面「这个面板怎么看」）。点类型名跳到名单。</p>
-                ${bars}
-                <div class="ea-blocks">${types.map(block).join('')}</div>
+                <p class="hint">每个学生都归到一个类型（判断顺序见上面「这个面板怎么看」）。按颜色分组：绿 = 进步、红 = 退步，两组按同样的顺序对应（第 1 个都是小步累积，第 2 个持续，第 3 个台阶式，第 4 个波动中，第 5 个最近突然）；橙 = 偶发或大起大落，看下一次再说；灰 = 平稳。点类型名跳到名单。</p>
+                <div class="ea-typebars-wrap">${bars}</div>
+                ${blocks}
+                ${noticeHtml(res)}
             </div>`;
     }
 
-    // ---------- 其他关注：大幅变化、分层线附近、分数名次不一致、缺考 ----------
-    function otherHtml(res) {
+    // ---------- 另外留意（1.57.4 起并进学生类型；原来的「其他关注」）：类型里看不出来的三件事 ----------
+    //   原来的「大幅变化」名单去掉了：大幅变化已经体现在类型（台阶、最近突然、偶发、大起大落）和一览表的标签里
+    function noticeHtml(res) {
         const K = res.exams.length;
         const L = res.lists;
         const blocks = [];
-        const block = (title, hint, items, cls) => blocks.push(`
-            <div class="ea-block ${cls || ''}">
+        const block = (title, hint, items) => blocks.push(`
+            <div class="ea-block">
                 <div class="ea-block-title">${title}<span class="ea-count">${items.length}</span></div>
                 <div class="hint">${hint}</div>
                 ${items.length ? `<ul class="ea-list">${items.join('')}</ul>` : '<div class="ea-none">无</div>'}
             </div>`);
-        if (K >= 2) {
-            const ev = (e, g) => `<li>${UI.studentLink(e.row.student)} <span class="ea-n ${e.step.r > 0 ? 'ea-up' : 'ea-down'}">${e.row.ranks[g.from]} → ${e.row.ranks[g.to]} ${rText(e.step.r)}</span>${e.step.outlier ? ' <span class="ea-tag ea-tag-hot">远超一般波动</span>' : ''}</li>`;
-            const latest = L.bigEvents[0];
-            const older = L.bigEvents.slice(1).filter((g) => g.events.length);
-            blocks.push(`
-                <div class="ea-block ea-wide">
-                    <div class="ea-block-title">大幅变化<span class="ea-count">最近一步 ${latest.events.length} 人</span></div>
-                    <div class="hint">相邻两次之间位置大幅前进或后退的。「远超一般波动」= 比这一次全班的普遍波动大得多，优先核对成绩、找学生聊。</div>
-                    <div class="ea-ev-title">${exName(res.exams[latest.from])}<span class="ea-arrow">→</span>${exName(res.exams[latest.to])}</div>
-                    ${latest.events.length ? `<ul class="ea-list ea-cols">${latest.events.map((e) => ev(e, latest)).join('')}</ul>` : '<div class="ea-none">无</div>'}
-                    ${older.length ? `<details class="ea-older"><summary>更早的 ${older.length} 步</summary>${older.map((g) => `<div class="ea-ev-title">${exName(res.exams[g.from])}<span class="ea-arrow">→</span>${exName(res.exams[g.to])}</div><ul class="ea-list ea-cols">${g.events.map((e) => ev(e, g)).join('')}</ul>`).join('')}</details>` : ''}
-                </div>`);
-        }
         const B = L.boundary;
         block('离分层线很近（最近一次）', `离某条分层线不超过 ${B.band || 0} 名的，一点小变化就会换层。`,
             B.map((b) => `<li>${UI.studentLink(b.row.student)} <span class="ea-n">第 ${b.rank} 名</span> <span class="ea-extra ${b.inside ? 'ea-down' : 'ea-up'}">${esc(b.text)}</span></li>`));
@@ -468,7 +471,7 @@
                 L.mismatch.slice(0, 30).map((m) => `<li>${UI.studentLink(m.row.student)} ${exName(res.exams[m.step.from], false)}<span class="ea-arrow">→</span>${exName(res.exams[m.step.to], false)}：<span class="ea-n">比班均 ${m.dRel > 0 ? '+' : ''}${Math.round(m.dRel * 100)} 个点，名次 ${rText(m.step.r)}</span></li>`));
         }
         if (L.missing.length) block('最近一次缺考 / 缺排名', '之前有名次，最近一次没有。', L.missing.map((m) => `<li>${UI.studentLink(m.row.student)} <span class="ea-extra">${esc(m.reason)}</span></li>`));
-        return `<div class="card"><h3 class="section-title ea-first">其他关注</h3><div class="ea-blocks">${blocks.join('')}</div></div>`;
+        return `<div class="ea-group-title">另外留意（不算类型，看不出来的几件事）</div><div class="ea-blocks ea-blocks3">${blocks.join('')}</div>`;
     }
 
     // ---------- 全体学生一览 + 个人小卡片 ----------

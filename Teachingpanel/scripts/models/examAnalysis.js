@@ -55,7 +55,7 @@
         { key: 'shiftDown', label: '台阶式下滑', tone: 'bad', desc: '某一次一下子掉下去，之后一直没回来。比偶发失常更值得找原因。' },
         { key: 'spikeLow', label: '偶发失常', tone: 'warn', desc: '某一次明显比平时差，前后都正常。多半是那次的偶然情况。' },
         { key: 'spikeHigh', label: '偶发超常', tone: 'warn', desc: '某一次明显比平时好，前后都在平时水平。' },
-        { key: 'recentUp', label: '最近突然上升', tone: 'warn', desc: '最近一次明显好于之前的水平。是偶然还是变化的开始，要看下一次。' },
+        { key: 'recentUp', label: '最近突然上升', tone: 'good', desc: '最近一次明显好于之前的水平。是偶然还是变化的开始，要看下一次。' },
         { key: 'recentDown', label: '最近突然下滑', tone: 'bad', desc: '最近一次明显差于之前的水平。是偶然还是变化的开始，要看下一次，建议先了解情况。' },
         { key: 'swingUp', label: '波动中上升', tone: 'good', desc: '大幅上升和大幅下降都出现过，但首尾相比明显前进了。比如一次大进步后回落了一部分。' },
         { key: 'swingDown', label: '波动中下滑', tone: 'bad', desc: '大幅上升和大幅下降都出现过，但首尾相比明显后退了。' },
