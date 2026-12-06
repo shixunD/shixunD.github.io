@@ -9,7 +9,7 @@
 //   - 每个学生都归到一个「类型」（全覆盖）：持续进步 / 退步（含小步累积）、台阶式上升 / 下滑、偶发失常 / 超常、
 //     最近突变、大起大落、稳定、小幅起伏；只有两次时按那一步的档位；少于两次 = 数据不足。
 //   - 趋势用 Theil–Sen 斜率（所有两两斜率的中位数，抗个别异常）+ Kendall τ（方向一致程度），5 次、10 次、20 次都适用。
-//   - 分层：默认按参考人数每 20% 一层，共五层；年级口径的分界取整十（如 100、190、290、390）。
+//   - 分层：填层数（默认 5），每层占 1/层数，每次考试按自己的参考人数算分界；年级口径的分界取整十（如 480 人：100、190、290、380）。
 
 (function () {
     'use strict';
@@ -33,12 +33,18 @@
         minAbs: { grade: 5, class: 2 },     // 「大幅」「趋势」至少相当于动了这么多名
         minFlat: { grade: 3, class: 1 },    // 少于这么多名一律算基本不变
         outlierK: 3,          // 超出该步全班中位数 ± 3 倍稳健标准差 = 远超一般波动
-        layerFracs: [0.2, 0.4, 0.6, 0.8],
+        layers: 5,            // 默认分几层；每层占 1/层数（1.57.2 起只填层数，不再手填分界名次）
+        maxLayers: 10,
         bandFrac: { grade: 0.03, class: 0.04 }   // 临界：离分层线不超过参考人数的 3%（班级 4%）
     };
 
     const KIND_LABELS = { bigUp: '大幅进步', smallUp: '小幅进步', flat: '基本不变', smallDown: '小幅退步', bigDown: '大幅退步' };
-    const LAYER_NAMES = ['第1层', '第2层', '第3层', '第4层', '第5层'];
+    const LAYER_NAMES = Array.from({ length: 10 }, (_, i) => `第${i + 1}层`);
+    // 层数：2～10，其他值用默认 5
+    function layerCount(v) {
+        const k = Math.round(Number(v));
+        return k >= 2 && k <= T.maxLayers ? k : T.layers;
+    }
     // 学生类型（顺序 = 页面上的顺序）。tone：good / bad / warn / calm
     const TYPES = [
         { key: 'creepUp', label: '小步累积进步', tone: 'good', desc: '主要靠一次次小进步累积起来，单看哪一次都不大，连起来很明显。单看一次考试最容易漏掉。' },
@@ -148,8 +154,10 @@
         if (basis === 'grade' && total >= 100) return Math.max(10, Math.round(x / 10) * 10);
         return Math.max(1, Math.round(x));
     }
-    function defaultCuts(total, basis) {
-        const cuts = T.layerFracs.map((f) => roundCut(f * total, total, basis));
+    // 每层占 1/L，按这次考试自己的参考人数算分界名次
+    function defaultCuts(total, basis, L) {
+        const nL = layerCount(L);
+        const cuts = Array.from({ length: nL - 1 }, (_, k) => roundCut(((k + 1) / nL) * total, total, basis));
         for (let i = 1; i < cuts.length; i++) if (cuts[i] <= cuts[i - 1]) cuts[i] = cuts[i - 1] + 1;
         return cuts;
     }
@@ -181,7 +189,7 @@
     }
 
     // 主入口
-    // cfg: { basis: 'grade'|'class', off: [examId], size: 没填年级参考人数的考试用的人数, cuts: [4 个分界名次]（按最近一次考试）, recent: 只看最近几次 }
+    // cfg: { basis: 'grade'|'class', off: [examId], size: 没填年级参考人数的考试用的人数, layers: 分几层（2～10，默认 5）, recent: 只看最近几次 }
     function analyze(cfg) {
         const c = cfg || {};
         const off = new Set(c.off || []);
@@ -209,28 +217,17 @@
         // 没填人数时每次各自按最大年级名次估（1.57.1 核实过）：班里最后一名的位置比较稳定，人数真变了（如 500 → 450）估计值会跟着变；
         // Auson 的三次数据估 480 / 483 / 427，第三次全班中位数、90% 分位都按同样比例前移，和年级少了人一致，所以不合并成一个估计值。
 
-        // 分层线：默认每次按自己的参考人数 20% 一层；自定义的 4 条线以最近一次为准，其他考试按参考人数等比例换算
-        let custom = null;
-        if (Array.isArray(c.cuts) && c.cuts.length === 4 && c.cuts.every((v) => Number(v) > 0)) {
-            custom = c.cuts.map((v) => Math.round(Number(v)));
-            for (let i = 1; i < 4; i++) if (custom[i] <= custom[i - 1]) custom[i] = custom[i - 1] + 1;
-        }
-        const refTotal = K ? totals[K - 1].n : 0;
-        const cutsFor = (i) => {
-            const n = totals[i].n;
-            if (!custom) return defaultCuts(n, basis);
-            if (i === K - 1 || !refTotal) return custom.slice();
-            const out = custom.map((v) => Math.max(1, Math.round((v * n) / refTotal)));
-            for (let k = 1; k < 4; k++) if (out[k] <= out[k - 1]) out[k] = out[k - 1] + 1;
-            return out;
-        };
+        // 分层：每层占 1/层数，每次考试按自己的参考人数算分界名次（1.57.2，Auson：输入层数、按每次人数算；旧的手填分界 cfg.cuts 不再用）
+        const nL = layerCount(c.layers);
+        const refTotal = K ? totals[K - 1].n : 0;   // 学生类型里换算「相当于几名」用最近一次的人数
+        const cutsFor = (i) => defaultCuts(totals[i].n, basis, nL);
 
         const perExam = ex.map((x, i) => {
             const total = totals[i].n;
             const cuts = cutsFor(i);
             const rk = x.st.entries.map((e) => rankOf(x, e.student.id)).filter(Boolean);
             const ps = rk.map((v) => v / total);
-            const layers = [0, 0, 0, 0, 0];
+            const layers = new Array(nL).fill(0);
             rk.forEach((v) => { layers[layerOf(v, cuts)]++; });
             const sc = x.st.entries.map((e) => e.score);
             return {
@@ -327,8 +324,8 @@
         // 分层流动：最早 -> 最近；3 次以上另给 上一次 -> 最近
         const transitions = [];
         if (K >= 2) {
-            transitions.push(transition(rows, 0, K - 1));
-            if (K >= 3) transitions.push(transition(rows, K - 2, K - 1));
+            transitions.push(transition(rows, 0, K - 1, nL));
+            if (K >= 3) transitions.push(transition(rows, K - 2, K - 1, nL));
         }
 
         // 临界生：最近一次离任一分层线很近
@@ -399,7 +396,8 @@
             exams: ex.map((x) => x.exam),
             skipped: skipped.map((x) => x.exam),
             anyGrade,
-            custom: !!custom,
+            nLayers: nL,
+            layerNames: LAYER_NAMES.slice(0, nL),
             perExam,
             rows,
             stepSummary,
@@ -564,8 +562,8 @@
         return { from, to, n: steps.length, count, sumSmall, sumBig, medianR, mad: rs.length ? mad(rs) : 0, sdR: rs.length >= 2 ? sd(rs) : null };
     }
 
-    function transition(rows, a, b) {
-        const m = [0, 1, 2, 3, 4].map(() => [[], [], [], [], []]);
+    function transition(rows, a, b, nL) {
+        const m = Array.from({ length: nL }, () => Array.from({ length: nL }, () => []));
         rows.forEach((r) => {
             const s1 = r.layers[a];
             const s2 = r.layers[b];
@@ -591,7 +589,7 @@
     }
 
     window.ExamAnalysis = {
-        analyze, classifyStep, layerOf, layerRange, defaultCuts, deltaText, rText, posText,
+        analyze, classifyStep, layerCount, layerOf, layerRange, defaultCuts, deltaText, rText, posText,
         median, mean, sd, variance, quantile, spearman, theilSen,
         KIND_LABELS, LAYER_NAMES, TYPES, TYPE_MAP, T
     };

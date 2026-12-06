@@ -10,7 +10,18 @@
 
     const esc = (s) => Utils.escapeHtml(s);
     const A = () => window.ExamAnalysis;
-    const LAYER_COLORS = ['#1e8e3e', '#7cb342', '#9ca3af', '#f29a4a', '#d93025'];
+    // 各层颜色：靠前绿、中间灰、靠后红。层数不是 5 时按位置在这五个颜色之间插值
+    const LAYER_PALETTE = ['#1e8e3e', '#7cb342', '#9ca3af', '#f29a4a', '#d93025'];
+    function layerColor(i, nL) {
+        if (nL <= 1) return LAYER_PALETTE[0];
+        const t = (i / (nL - 1)) * (LAYER_PALETTE.length - 1);
+        const k = Math.min(LAYER_PALETTE.length - 2, Math.floor(t));
+        const f = t - k;
+        const hex = (h) => [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16));
+        const a = hex(LAYER_PALETTE[k]);
+        const b = hex(LAYER_PALETTE[k + 1]);
+        return '#' + a.map((v, m) => Math.round(v + (b[m] - v) * f).toString(16).padStart(2, '0')).join('');
+    }
     const KIND_COLORS = { bigUp: '#1e8e3e', smallUp: '#8fd19e', flat: '#d6d3d1', smallDown: '#f3a39b', bigDown: '#d93025' };
     let openId = null;   // 全体学生一览里展开的学生
 
@@ -82,20 +93,18 @@
         const gradeOff = !res.anyGrade;
         const K = res.exams.length;
         const last = K ? res.perExam[K - 1] : null;
-        const LN = A().LAYER_NAMES;
+        const LN = res.layerNames;
         const cuts = last ? last.cuts : [];
+        const nL = res.nLayers;
         const cutsRow = last ? `
             <div class="ea-row ea-cuts-row">
                 <span class="ea-label">分层</span>
+                <label class="ea-layers">分 <input type="number" min="2" max="10" step="1" inputmode="numeric" class="ea-num" data-layers value="${nL}"> 层，每层 ${n(`${Math.round(1000 / nL) / 10}%`)}</label>
                 <div class="ea-cuts">
-                    ${cuts.map((c, i) => `<label class="ea-cut" style="--c:${LAYER_COLORS[i]}"><span>${LN[i]}</span><span class="ea-cut-range">${i === 0 ? 1 : cuts[i - 1] + 1}–</span><input type="number" min="1" inputmode="numeric" class="ea-num" data-cut="${i}" value="${c}"><span>名</span></label>`).join('')}
-                    <span class="ea-cut ea-cut-last" style="--c:${LAYER_COLORS[4]}"><span>${LN[4]}</span><span class="ea-cut-range">${cuts[3] + 1}–${last.total} 名</span></span>
+                    ${LN.map((l, i) => `<span class="ea-cut" style="--c:${layerColor(i, nL)}"><span>${l}</span><span class="ea-cut-range">${esc(A().layerRange(i, cuts, last.total))}</span></span>`).join('')}
                 </div>
-                ${res.custom ? '<button type="button" class="btn-secondary btn-sm" data-reset>恢复默认</button>' : ''}
             </div>
-            <div class="hint">${res.custom
-                ? `按自己填的分层线（以最近一次 ${exName(last.exam, false)} 的名次为准；其他考试按参考人数等比例换算）。`
-                : `默认按参考人数每 20% 一层${res.basis === 'grade' ? '，取整十' : ''}；每次考试按自己的参考人数分。改上面的数字就是自定义（以最近一次为准）。`}</div>` : '';
+            <div class="hint">每次考试按自己的参考人数分层${res.basis === 'grade' ? '（分界取整十）' : ''}；上面的名次是最近一次 ${exName(last.exam, false)} 的。层数可以填 2～10。</div>` : '';
         const recentOpts = res.all.length > 5 ? `
                 <label class="ea-recent">只看最近 <select data-recent>
                     ${[0, 5, 10, 20].filter((v) => !v || v < res.all.length).map((v) => `<option value="${v}" ${Number(cfg.recent || 0) === v ? 'selected' : ''}>${v ? `${v} 次` : '全部'}</option>`).join('')}
@@ -141,7 +150,7 @@
                 <summary>这个面板怎么看（分析框架和阈值）</summary>
                 <ol>
                     <li><b>先换算成「位置」</b>：位置 = 名次 ÷ 参考人数，比如 480 人里第 96 名 = 前 20%。每次参考人数不一样（有人缺考、有班没考），直接比名次会失真，所以趋势、分层都按位置算。${res.basis === 'grade' ? '年级参考人数请在概况表里填准。' : ''}</li>
-                    <li><b>分五层</b>：默认每 20% 一层（年级口径分界取整十，如 100、190、290、390），第 1 层最靠前。分界可以自己改。</li>
+                    <li><b>分层</b>：填几层就按参考人数平均分几层（默认 5 层，每层 20%），每次考试按自己的参考人数算分界名次${res.basis === 'grade' ? '，取整十（如 480 人分 5 层：100、190、290、380）' : ''}，第 1 层最靠前。</li>
                     <li><b>名次变化按比例看</b>：第 10 名到第 5 名，和第 300 名到第 150 名分量差不多。相邻两次分五档：位置变化在 ${pct(T.flatRatio)} 以内或少于 ${T.minFlat[res.basis]} 名 = 基本不变；变成原来的 ${T.bigRatio} 倍以上或 1/${T.bigRatio} 以内、且至少动了 ${minAbs} 名 = 大幅；中间 = 小幅。「↑12%」= 位置比上次往前了 12%。</li>
                     <li><b>每个学生都归一个类型</b>（3 次及以上；只有 2 次时就是那一步的档位）。按这个顺序判断，先符合哪个就是哪个：
                         <br>① 5 次以上、多数步子都大、大升大降都有 → 大起大落 / 波动中上升 / 波动中下滑；
@@ -182,9 +191,9 @@
         if (res.basis === 'grade' && K >= 2) {
             items.push(`全班平均位置 ${n(A().posText(a.pos.mean))} → ${n(A().posText(b.pos.mean))}，位置中位数 ${n(A().posText(a.pos.median))} → ${n(A().posText(b.pos.median))}（名次中位数 ${n(Math.round(a.rank.median))} → ${n(Math.round(b.rank.median))}，平均数 ${n(Math.round(a.rank.mean))} → ${n(Math.round(b.rank.mean))}）。`);
             const spread = b.pos.sd > a.pos.sd * 1.1 ? '，全班拉开了' : b.pos.sd < a.pos.sd * 0.9 ? '，全班更集中了' : '';
-            items.push(`第1层 ${n(a.layers[0])} → ${n(b.layers[0])} 人，第5层 ${n(a.layers[4])} → ${n(b.layers[4])} 人；名次离散程度（位置标准差）${n(pctOf(a.pos.sd))} → ${n(pctOf(b.pos.sd))}${spread}。`);
+            items.push(`第1层 ${n(a.layers[0])} → ${n(b.layers[0])} 人，${res.layerNames[res.nLayers - 1]} ${n(a.layers[res.nLayers - 1])} → ${n(b.layers[res.nLayers - 1])} 人；名次离散程度（位置标准差）${n(pctOf(a.pos.sd))} → ${n(pctOf(b.pos.sd))}${spread}。`);
         } else {
-            items.push(`最近一次五层人数：${b.layers.map((v, i) => `${A().LAYER_NAMES[i]} ${n(v)}`).join('、')}。`);
+            items.push(`最近一次各层人数：${b.layers.map((v, i) => `${res.layerNames[i]} ${n(v)}`).join('、')}。`);
         }
         if (K >= 2) {
             const s = res.stepSummary[K - 2];
@@ -208,7 +217,7 @@
         const labels = pe.map((p) => [md(p.exam), p.exam.name.length > 8 ? p.exam.name.slice(0, 7) + '…' : p.exam.name]);
         const pctFmt = (v) => `${Math.round(v)}%`;
         const charts = [];
-        const wide = [];   // 五层人数、每一步的变化构成：放在下面一行，横向条，能拉长，数字都放得下（Auson，1.57.1）
+        const wide = [];   // 各层人数、每一步的变化构成：放在下面一行，横向条，能拉长，数字都放得下（Auson，1.57.1）
         const card = (title, hint, html) => `<div class="ea-chart"><div class="ea-chart-title">${title}</div><div class="hint">${hint}</div>${html}</div>`;
         const add = (title, hint, html) => charts.push(card(title, hint, html));
         const addWide = (title, hint, html) => wide.push(card(title, hint, html));
@@ -235,8 +244,8 @@
                     yMin: 0, yMax: 100, invert: true, height: 230, yFormat: (v) => `前${Math.round(v)}%`
                 }));
         }
-        addWide('五层人数', '每次考试各层有几人（每次按自己的参考人数分层），右边是总人数。绿色多、红色少 = 全班整体靠前。',
-            SvgChart.stackRows({ rows: pe.map((p) => ({ label: rowLabel(p.exam), title: `${md(p.exam)} ${p.exam.name}` })), series: A().LAYER_NAMES.map((name, i) => ({ name, color: LAYER_COLORS[i], values: pe.map((p) => p.layers[i]) })) }));
+        addWide('各层人数', '每次考试各层有几人（每次按自己的参考人数分层），右边是总人数。绿色多、红色少 = 全班整体靠前。',
+            SvgChart.stackRows({ rows: pe.map((p) => ({ label: rowLabel(p.exam), title: `${md(p.exam)} ${p.exam.name}` })), series: res.layerNames.map((name, i) => ({ name, color: layerColor(i, res.nLayers), values: pe.map((p) => p.layers[i]) })) }));
         add('离散程度（标准差）', `${isGrade ? '橙线：名次的标准差（按参考人数换成百分比）；' : ''}灰线：分数的标准差（按满分换成百分比）。线往上 = 全班拉开差距，往下 = 更集中。`,
             SvgChart.line({
                 labels: labels.map((l) => l[0]),
@@ -262,7 +271,7 @@
     function overviewHtml(res) {
         const pe = res.perExam;
         const grade = res.basis === 'grade';
-        const LN = A().LAYER_NAMES;
+        const LN = res.layerNames;
         const srcText = { exam: '', fixed: '（填的人数比班里最大名次还少，按最大名次算）', input: '（统一填的人数）', estimate: '（没填，按班里最大名次估算）', class: '' };
         return `
             <div class="card">
@@ -273,7 +282,7 @@
                         <th class="ea-sticky">考试</th>${grade ? '<th>年级<br>参考人数</th>' : '<th>有名次</th>'}
                         <th>名次<br>平均数</th><th>名次<br>中位数</th><th>名次<br>标准差</th><th>中间一半人<br>Q1～Q3</th><th>最好～最差</th>
                         <th>均分/满分</th><th>分数<br>方差</th><th>分数<br>标准差</th><th>偏度</th>
-                        ${LN.map((l, i) => `<th style="color:${LAYER_COLORS[i]}">${l}</th>`).join('')}
+                        ${LN.map((l, i) => `<th style="color:${layerColor(i, res.nLayers)}">${l}</th>`).join('')}
                     </tr></thead>
                     <tbody>${pe.map((p) => `<tr>
                         <td class="ea-sticky ea-exam-cell">${exName(p.exam)}</td>
@@ -293,19 +302,10 @@
     function stepsHtml(res) {
         const grade = res.basis === 'grade';
         const signed = (v) => (v > 0 ? `+${v}` : String(v));
-        // 参考人数变了 3% 以上时提示：名次不变，位置也会变（人数少了 = 同样名次算后退）
-        let sizeNote = false;
-        const sizeChange = (s) => {
-            const a = res.perExam[s.from].total;
-            const b = res.perExam[s.to].total;
-            if (!a || !b || Math.abs(b - a) / a < 0.03) return '';
-            sizeNote = true;
-            return `<br><small class="ea-size">参考人数 ${a}→${b}（${b > a ? '+' : '−'}${Math.round((Math.abs(b - a) / a) * 100)}%）</small>`;
-        };
         const rowHtml = (s, label) => {
             const c = s.count;
             return `<tr>
-                <td class="ea-sticky ea-exam-cell">${label}${sizeChange(s)}</td><td>${n(s.n)}</td>
+                <td class="ea-sticky ea-exam-cell">${label}</td><td>${n(s.n)}</td>
                 <td class="ea-up">${c.bigUp}</td><td class="ea-up-s">${c.smallUp}</td><td>${c.flat}</td><td class="ea-down-s">${c.smallDown}</td><td class="ea-down">${c.bigDown}</td>
                 <td>${s.n ? n(rText(s.medianR)) : na}</td>
                 <td>${s.sdR == null ? na : n(`${Math.round((Math.exp(s.sdR) - 1) * 100)}%`)}</td>
@@ -323,13 +323,12 @@
                     <thead><tr><th class="ea-sticky">两次考试</th><th>人数</th><th>大幅<br>进步</th><th>小幅<br>进步</th><th>基本<br>不变</th><th>小幅<br>退步</th><th>大幅<br>退步</th><th>全班<br>中位变化</th><th>波动<br>大小</th><th>名次<br>相关</th>${grade ? '<th>名次合计</th>' : ''}</tr></thead>
                     <tbody>${body}</tbody>
                 </table></div>
-                ${sizeNote ? `<p class="hint ea-size-hint">标了「参考人数」的那一步，两次人数差得比较多。这里按「名次 ÷ 人数」比：人数从 500 降到 450 时，名次不变也算后退约 10%（默认缺的人在各个名次段都有）。如果少的人主要是后面的学生（比如有一批学生没参加），两次填同一个人数更准。${res.perExam.some((p) => p.totalSrc === 'estimate') ? '标「估」的人数是按班里最大的年级名次估的，填上实际人数最准。' : ''}</p>` : ''}
             </div>`;
     }
 
     // ---------- 分层流动：矩阵只放人数，跨层的名单列在下面 ----------
     function transitionsHtml(res) {
-        const LN = A().LAYER_NAMES;
+        const LN = res.layerNames;
         const one = (t, ti) => {
             const a = res.exams[t.from];
             const b = res.exams[t.to];
@@ -341,17 +340,18 @@
             })));
             const sortBy = (arr) => arr.sort((x, y) => Math.abs(y.j - y.i) - Math.abs(x.j - x.i) || x.j - y.j);
             const li = (x) => `<li>${UI.studentLink(x.r.student)} <span class="ea-n">${x.r.ranks[t.from]}→${x.r.ranks[t.to]}</span> <small>${LN[x.i]}→${LN[x.j]}</small></li>`;
-            const max = Math.max(1, ...t.matrix.map((row) => Math.max(...row.map((c) => c.length))));
             return `
                 <div class="ea-matrix-wrap">
                     <div class="ea-matrix-title">${exName(a)}<span class="ea-arrow">→</span>${exName(b)}</div>
                     <table class="simple-table ea-matrix">
-                        <thead><tr><th class="ea-corner">之前 \\ 之后</th>${LN.map((l, j) => `<th style="color:${LAYER_COLORS[j]}">${l}</th>`).join('')}</tr></thead>
-                        <tbody>${t.matrix.map((row, i) => `<tr><th style="color:${LAYER_COLORS[i]}">${LN[i]}</th>${row.map((cell, j) => {
+                        <thead><tr><th class="ea-corner">之前 \\ 之后</th>${LN.map((l, j) => `<th style="color:${layerColor(j, res.nLayers)}">${l}</th>`).join('')}</tr></thead>
+                        <tbody>${t.matrix.map((row, i) => `<tr><th style="color:${layerColor(i, res.nLayers)}">${LN[i]}</th>${row.map((cell, j) => {
                             const k = cell.length;
-                            const tone = i === j ? 'stay' : j < i ? 'up' : 'down';
-                            const alpha = k ? 0.12 + 0.55 * (k / max) : 0;
-                            return `<td class="ea-m-${tone}${k ? ' ea-m-pick' : ''}" style="--a:${alpha.toFixed(2)}" ${k ? `data-cell="${ti}-${i}-${j}" title="点一下：框出这 ${k} 人"` : ''}>${k ? n(k) : '<span class="ea-na">·</span>'}</td>`;
+                            // 颜色按跨了几层定（1.57.2，Auson）：同层灰，升层绿、降层红，跨得越多越深；没人的格子淡一些
+                            const d = Math.abs(j - i);
+                            const tone = d === 0 ? 'stay' : j < i ? 'up' : 'down';
+                            const alpha = d === 0 ? 0.28 : 0.18 + 0.62 * (d / Math.max(1, res.nLayers - 1));
+                            return `<td class="ea-m-${tone}${k ? ' ea-m-pick' : ' ea-m-empty'}${alpha >= 0.6 ? ' ea-m-deep' : ''}" style="--a:${alpha.toFixed(2)}" ${k ? `data-cell="${ti}-${i}-${j}" title="点一下：框出这 ${k} 人"` : ''}>${k ? n(k) : '<span class="ea-na">·</span>'}</td>`;
                         }).join('')}</tr>`).join('')}</tbody>
                     </table>
                     <div class="ea-sel" data-sel hidden></div>
@@ -364,7 +364,7 @@
         return `
             <div class="card">
                 <h3 class="section-title ea-first">分层流动</h3>
-                <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，颜色越深人数越多。点有人数的格子，框出这几个人（按 Esc、点别处或点另一个格子取消）。${res.transitions.length > 1 ? '左边看长期（最早 → 最近），右边看最近一步。' : ''}</p>
+                <p class="hint">行 = 之前在第几层，列 = 之后在第几层。对角线（灰）= 没换层；左下（绿）= 升层，右上（红）= 降层，跨的层数越多颜色越深（比如第3层→第1层和第4层→第2层一样深，第5层→第1层最深），格子里的数字是人数。点有人数的格子，框出这几个人（按 Esc、点页面上别的地方或点另一个格子取消）。${res.transitions.length > 1 ? '左边看长期（最早 → 最近），右边看最近一步。' : ''}</p>
                 <div class="ea-matrices">${res.transitions.map(one).join('')}</div>
             </div>`;
     }
@@ -434,7 +434,7 @@
     // ---------- 全体学生一览 + 个人小卡片 ----------
     function tableHtml(res) {
         const K = res.exams.length;
-        const LN = A().LAYER_NAMES;
+        const LN = res.layerNames;
         const rows = res.rows.slice().sort((a, b) => {
             const x = a.ranks[K - 1];
             const y = b.ranks[K - 1];
@@ -460,7 +460,7 @@
                         return `<tr class="${open ? 'ea-open-row' : ''}">
                             <td class="ea-sticky ea-nowrap"><button type="button" class="ea-open" data-open="${r.student.id}" aria-expanded="${open}" title="${open ? '收起' : '展开个人小卡片'}">${open ? '▾' : '▸'}</button>${UI.studentLink(r.student)}</td>
                             <td class="ea-nowrap">${pathHtml(r, K)}</td>
-                            <td class="ea-nowrap">${last == null ? na : `${n(last)} <small style="color:${LAYER_COLORS[ly]}">${LN[ly]}</small>`}</td>
+                            <td class="ea-nowrap">${last == null ? na : `${n(last)} <small style="color:${layerColor(ly, res.nLayers)}">${LN[ly]}</small>`}</td>
                             <td class="ea-type-cell"><span class="ea-type ea-tone-${r.type.tone}">${r.type.label}</span>${r.tags.length ? `<div>${r.tags.map((t) => `<span class="ea-tag">${esc(t)}</span>`).join('')}</div>` : ''}</td>
                             <td>${n(fmt(m.meanRank, 0))}</td><td>${n(fmt(m.sdRank, 0))}</td>
                             <td class="ea-nowrap">${m.best == null ? na : n(`${m.best}～${m.worst}`)}</td>
@@ -504,8 +504,9 @@
     // 分层流动：点格子 → 格子描边，矩阵下面列出这几人，并把这一块里他们的名字框住（同名字查找的框），先闪 5 下再一直框着；
     // Esc、点格子以外的地方、点另一个格子取消（1.57.1，Auson 要求）
     let escHandler = null;
+    let outsideHandler = null;
     function bindMatrixPick(view, res) {
-        const LN = A().LAYER_NAMES;
+        const LN = res.layerNames;
         const clear = () => {
             view.querySelectorAll('.ea-m-sel').forEach((td) => td.classList.remove('ea-m-sel'));
             view.querySelectorAll('.ea-matrix-wrap .name-hit').forEach((el) => el.classList.remove('name-hit', 'flash-student'));
@@ -532,13 +533,14 @@
             });
         };
         view.querySelectorAll('[data-cell]').forEach((td) => td.addEventListener('click', (e) => { e.stopPropagation(); pick(td); }));
-        if (!view._eaPickBound) {   // view 每次重画都是同一个元素，只挂一次
-            view._eaPickBound = true;
-            view.addEventListener('click', (e) => {
-                if (!view.querySelector('.ea-m-sel') || e.target.closest('[data-cell]')) return;
-                clear();
-            });
-        }
+        // 点格子以外的任何地方都取消：整页（含 #exams-page 两侧空白），不只是分析区（1.57.2，Auson）
+        if (outsideHandler) document.removeEventListener('click', outsideHandler, true);
+        outsideHandler = (e) => {
+            if (!document.body.contains(view) || !view.querySelector('.ea-m-sel')) return;
+            if (e.target.closest && e.target.closest('[data-cell]')) return;
+            clear();
+        };
+        document.addEventListener('click', outsideHandler, true);
         if (escHandler) window.removeEventListener('keydown', escHandler);
         escHandler = (e) => { if (e.key === 'Escape' && document.body.contains(view) && view.querySelector('.ea-m-sel')) clear(); };
         window.addEventListener('keydown', escHandler);
@@ -549,7 +551,6 @@
         bindMatrixPick(view, res);
         view.querySelectorAll('[data-basis]').forEach((b) => b.addEventListener('click', () => {
             cfg.basis = b.dataset.basis;
-            delete cfg.cuts;   // 两种口径的名次范围不同，自定义分层线不通用
             saveCfg(cfg); rerender();
         }));
         view.querySelectorAll('[data-exam]').forEach((b) => b.addEventListener('click', () => {
@@ -570,14 +571,11 @@
             if (v > 0) cfg[inp.dataset.cfg] = Math.round(v); else delete cfg[inp.dataset.cfg];
             saveCfg(cfg); rerender();
         }));
-        view.querySelectorAll('[data-cut]').forEach((inp) => inp.addEventListener('change', () => {
-            const cur = Array.from(view.querySelectorAll('[data-cut]')).map((x) => Math.round(Number(x.value)));
-            if (cur.every((v) => v > 0)) cfg.cuts = cur;
-            saveCfg(cfg); rerender();
-        }));
-        const reset = view.querySelector('[data-reset]');
-        if (reset) reset.addEventListener('click', () => {
-            delete cfg.cuts;
+        const layersInp = view.querySelector('[data-layers]');
+        if (layersInp) layersInp.addEventListener('change', () => {
+            const v = Math.round(Number(layersInp.value));
+            delete cfg.cuts;   // 1.57.1 及以前手填的分界名次，不再用
+            if (v >= 2 && v <= A().T.maxLayers && v !== A().T.layers) cfg.layers = v; else delete cfg.layers;
             saveCfg(cfg); rerender();
         });
         view.querySelectorAll('[data-total]').forEach((inp) => inp.addEventListener('change', async () => {
